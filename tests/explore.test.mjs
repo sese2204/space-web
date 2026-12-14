@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { BODIES } from '../src/bodies.js';
+import { observations } from '../src/observations.js';
+import { sky, crew, activitiesFor } from '../src/explore.js';
+import { ground, span, cells } from '../src/terrain.js';
+import { eclipses, position } from '../src/clock.js';
+
+const read = path => readFileSync(new URL('../media/' + path, import.meta.url));
+
+test('the spacecraft and telescope catalogues have full images and thumbnails', () => {
+  for (const item of [...sky, ...crew]) {
+    assert.match(item.source, /^https:\/\//);
+    assert.ok(item.credit);
+    assert.ok(read(item.file).length > 0);
+    assert.ok(read('thumb/' + item.id + '.webp').length > 0);
+  }
+});
+
+for (const [id, width] of Object.entries(span)) {
+  test(id + ' elevations are relative to the landing point and match both triangle faces', () => {
+    const grid = new Int16Array(read('maps/' + id + '.bin').buffer);
+    assert.equal(grid.length, (cells+1)**2);
+    assert.ok(read('maps/' + id + '.webp').length > 0);
+    assert.equal(ground(grid,width,0,0), 0);
+    const k = (grid.length-1)/2;
+    for (const f of [.25,.75]) {
+      const step = width*f/cells;
+      const diagonal = grid[k+1] + grid[k+cells+1];
+      const expected = f < .5 ? grid[k]*.5 + diagonal*.25 : grid[k+cells+2]*.5 + diagonal*.25;
+      assert.ok(Math.abs(ground(grid,width,step,step) - expected/100) < 1e-6);
+    }
+    assert.equal(ground(grid,width,width/2,width/2),grid.at(-1)/100);
+  });
+}
+
+test('Earth moves half a revolution in six months near one AU', () => {
+  const a = position('Earth', Date.UTC(2026,0,1)), b = position('Earth',Date.UTC(2026,6,1));
+  assert.ok(a.radius > .98 && a.radius < 1);
+  assert.ok(b.radius > 1 && b.radius < 1.02);
+  assert.ok(Math.cos(a.longitude-b.longitude) < -.99);
+});
+
+test('2026 global eclipse dates and types agree with NASA, including near a peak', () => {
+  const jan = eclipses(Date.UTC(2026,0,1));
+  const apr = eclipses(Date.UTC(2026,3,1));
+  assert.deepEqual([...jan,...apr].map(e => [new Date(e.peak).toISOString().slice(0,10),e.kind]), [
+    ['2026-02-17','annular'], ['2026-03-03','total'], ['2026-08-12','total'], ['2026-08-28','partial'],
+  ]);
+  assert.equal(eclipses(jan[1].peak-60000)[1].kind, 'total');
+  assert.equal(eclipses(jan[1].peak+60000)[1].kind, 'partial');
+});
+
+test('every body exposes its own records once and keeps its own surface viewpoint', () => {
+  const assigned = new Set();
+  for (const body of BODIES) {
+    const items = activitiesFor(body.id);
+    const records = items.flatMap(item => item.records || []);
+    assert.ok(body.label);
+    assert.equal(new Set(records).size, records.length);
+    for (const record of observations[body.id]) assert.ok(records.includes(record), record.id);
+    for (const record of records) {
+      assert.ok(!assigned.has(record), record.id);
+      assigned.add(record);
+    }
+    for (const item of items) {
+      assert.ok(read('thumb/' + (item.cover || item.records[0].id) + '.webp').length);
+      if (item.followUp) assert.ok(records.includes(item.followUp));
+      if (item.type === 'surface') {
+        assert.equal(item.site, body.id);
+        assert.ok(records.includes(item.view));
+      }
+    }
+    assert.equal(items.some(item => item.type === 'surface'), ['moon','mars'].includes(body.id));
+  }
+  for (const record of crew) assert.ok(assigned.has(record));
+  const system = activitiesFor();
+  assert.ok(system.some(item => item.type === 'time'));
+  assert.deepEqual(system.flatMap(item => item.records || []), sky);
+});

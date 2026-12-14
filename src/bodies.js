@@ -6,26 +6,26 @@
 // relative to that parent's group; their `position` is a LOCAL offset.
 
 export const OVERVIEW = {
-  nav: 'DEEP FIELD',
+  nav: 'SOLAR SYSTEM', label: '태양계 전체',
   designation: 'HELIOCENTRIC VIEW',
   name: 'SOLAR SYSTEM',
-  blurb: '여덟 행성과 주요 위성, 그리고 5,000여 개의 실제 항성이 함께하는 태양계를 항해합니다.',
-  hint: '행성을 선택해 진입  ·  드래그로 둘러보기',
+  blurb: '천체를 선택하면 그곳에서 찍은 사진과 탐사 기록을 볼 수 있습니다.',
+  hint: '천체를 눌러 가까이 이동',
   stats: [
     { k: '항성', v: '1 · Sol' },
     { k: '행성', v: '8' },
     { k: '왜소행성', v: '1 · Pluto' },
     { k: '주요 위성', v: '7' },
-    { k: '탐사 상태', v: 'ACTIVE' },
+    { k: '배경 항성', v: '5,070' },
   ],
-  camera: { pos: [-150, 88, 330], look: [200, -10, 0], min: 40, max: 1600 },
+  camera: { pos: [250, 620, 1650], look: [250, 0, 0], min: 40, max: 2200 },
 };
 
 const HINT = '드래그로 시점 이동  ·  휠로 확대/축소';
 
 export const BODIES = [
   {
-    id: 'sun', nav: 'SOL', designation: 'SOL · G2V STAR', name: 'THE SUN',
+    id: 'sun', label: '태양', nav: 'SOL', designation: 'SOL · G2V STAR', name: 'THE SUN',
     blurb: '태양계 전체 질량의 99.86%를 차지하는 항성. 모든 행성에 빛과 열을 공급합니다.', hint: HINT,
     stats: [
       { k: '지름', v: '1,392,700 km' }, { k: '표면 온도', v: '5,500 °C' },
@@ -36,7 +36,7 @@ export const BODIES = [
     camera: { sun: true, factor: 0.62, min: 60, max: 720 },
   },
   {
-    id: 'mercury', nav: 'MERCURY', designation: 'MERCURY · SOL I', name: 'MERCURY',
+    id: 'mercury', label: '수성', nav: 'MERCURY', designation: 'MERCURY · SOL I', name: 'MERCURY',
     blurb: '태양에 가장 가까운 암석 행성. 낮과 밤의 온도차가 600 °C에 이릅니다.', hint: HINT,
     stats: [
       { k: '지름', v: '4,879 km' }, { k: '태양까지', v: '57.9M km' },
@@ -48,7 +48,7 @@ export const BODIES = [
     camera: { offset: [2, 3, 15], min: 5, max: 60 },
   },
   {
-    id: 'venus', nav: 'VENUS', designation: 'VENUS · SOL II', name: 'VENUS',
+    id: 'venus', label: '금성', nav: 'VENUS', designation: 'VENUS · SOL II', name: 'VENUS',
     blurb: '두꺼운 이산화탄소 대기에 덮인 가장 뜨거운 행성. 표면 기압은 지구의 90배입니다.', hint: HINT,
     stats: [
       { k: '지름', v: '12,104 km' }, { k: '태양까지', v: '108.2M km' },
@@ -60,60 +60,61 @@ export const BODIES = [
     camera: { offset: [2, 4, 25], min: 12, max: 95 },
   },
   {
-    id: 'earth', nav: 'EARTH', designation: 'TERRA · SOL III', name: 'EARTH',
+    id: 'earth', label: '지구', nav: 'EARTH', designation: 'TERRA · SOL III', name: 'EARTH',
     blurb: '생명이 존재하는 유일하게 알려진 행성. 표면의 71%가 액체 물로 덮여 있습니다.', hint: HINT,
     stats: [
       { k: '지름', v: '12,742 km' }, { k: '태양까지', v: '149.6M km' },
       { k: '표면 중력', v: '9.807 m/s²' }, { k: '자전 주기', v: '23h 56m' },
       { k: '평균 기온', v: '15 °C' }, { k: '위성', v: '1 · Luna' },
     ],
-    render: { kind: 'earth', base: 'TEX', radius: 10, position: [0, 0, 0], spin: 0.0010,
+    render: { kind: 'earth', base: 'TEX', radius: 10, position: [0, 0, 0], spin: 0.00032, longitudeOffset: -82,
       tex: { map: 'earth_atmos_2048.jpg', spec: 'earth_specular_2048.jpg', normal: 'earth_normal_2048.jpg' },
       clouds: 'earth_clouds_1024.png', night: 'earth_lights_2048.png',
-      atmosphere: { radius: 10.55, color: [0.32, 0.6, 1.0] }, shininess: 18, specular: 0x4a6c92 },
-    camera: { offset: [0, 2.5, 27], min: 13, max: 90 },
+      atmosphere: { radius: 10.3, color: [0.27, 0.64, 1.0] }, shininess: 18, specular: 0x385273 },
+    camera: { offset: [-15, 6, 28], min: 13, max: 90 },
     pois: [
-      { id: 'amazon', name: '아마존 분지', sub: '지구 최대 열대우림 · 산소의 근원', lat: -3, lon: -60 },
-      { id: 'sahara', name: '사하라 사막', sub: '세계 최대 고온 사막 · 940만 km²', lat: 23, lon: 13 },
+      { id: 'amazon', name: '아마존 분지', sub: '마나우스 · 네그루강과 솔리몽이스강의 합류점', lat: -3, lon: -60 },
+      { id: 'sahara', name: '사하라 사막', sub: '세계 최대 고온 사막 · 940만 km²', lat: 18, lon: 13 },
       { id: 'himalaya', name: '히말라야 산맥', sub: '에베레스트 8,849 m · 지구 최고봉', lat: 28, lon: 84 },
-      { id: 'reef', name: '그레이트 베리어 리프', sub: '세계 최대 산호초 · 우주에서 보임', lat: -18, lon: 147 },
+      { id: 'reef', name: '그레이트 배리어 리프', sub: '세계 최대 산호초 · 우주에서 보임', lat: -22, lon: 152 },
     ],
   },
   {
-    id: 'moon', nav: 'MOON', designation: 'LUNA · EARTH I', name: 'MOON',
+    id: 'moon', label: '달', nav: 'MOON', designation: 'LUNA · EARTH I', name: 'MOON',
     blurb: '지구의 유일한 자연 위성. 밀물과 썰물, 자전축의 안정을 만들어 냅니다.', hint: HINT,
     stats: [
       { k: '지름', v: '3,474 km' }, { k: '지구까지', v: '384,400 km' },
       { k: '표면 중력', v: '1.62 m/s²' }, { k: '공전 주기', v: '27.3 d' },
       { k: '표면 온도', v: '−173–127 °C' }, { k: '분류', v: '자연 위성' },
     ],
-    render: { kind: 'planet', base: 'TEX', radius: 2.9, position: [34, 2.5, -8], spin: 0.00035,
-      tex: { map: 'moon_1024.jpg', bump: 'moon_1024.jpg' }, bumpScale: 0.06, shininess: 2, color: 0x888888 },
-    camera: { offset: [0, 2.5, 11], min: 4.6, max: 45 },
+    render: { kind: 'planet', base: 'LRO', radius: 2.9, position: [34, 2.5, -8], spin: 0.00025, longitudeOffset: -148,
+      tex: { map: 'lroc_color_2k.jpg', bump: 'ldem_3_8bit.jpg' }, bumpScale: 0.06, shininess: 2, color: 0xd0d0d0 },
+    camera: { offset: [-6, 2, 10], min: 4.6, max: 45 },
     pois: [
-      { id: 'tranq', name: '고요의 바다', sub: '아폴로 11호 최초 유인 착륙 (1969)', lat: 8.5, lon: 31 },
-      { id: 'tycho', name: '티코 크레이터', sub: '밝은 광조를 뻗는 절명의 분화구', lat: -43, lon: -11 },
+      { id: 'tranq', name: '아폴로 11호 착륙지', sub: '고요의 바다 · 최초 유인 착륙 (1969)', lat: 0.67416, lon: 23.47314 },
+      { id: 'tycho', name: '티코 크레이터', sub: '밝은 광조가 뻗어 나가는 충돌구', lat: -43, lon: -11 },
       { id: 'copernicus', name: '코페르니쿠스', sub: '충돌 분화구 · 직경 93 km', lat: 10, lon: -20 },
     ],
   },
   {
-    id: 'mars', nav: 'MARS', designation: 'MARS · SOL IV', name: 'MARS',
+    id: 'mars', label: '화성', nav: 'MARS', designation: 'MARS · SOL IV', name: 'MARS',
     blurb: '붉은 산화철 표면의 사막 행성. 태양계 최대 화산과 협곡을 품고 있습니다.', hint: HINT,
     stats: [
       { k: '지름', v: '6,779 km' }, { k: '태양까지', v: '227.9M km' },
       { k: '표면 중력', v: '3.72 m/s²' }, { k: '자전 주기', v: '24h 37m' },
       { k: '평균 기온', v: '−63 °C' }, { k: '위성', v: '2 · Phobos · Deimos' },
     ],
-    render: { kind: 'planet', base: 'PTEX', radius: 5.3, position: [108, 0, 0], spin: 0.0009,
+    render: { kind: 'planet', base: 'PTEX', radius: 5.3, position: [108, 0, 0], spin: 0.00028, longitudeOffset: -207, mapCenter: 180,
       tex: { map: 'marsmap1k.jpg', bump: 'marsbump1k.jpg' }, bumpScale: 0.12, shininess: 3 },
-    camera: { offset: [2, 4, 22], min: 7.5, max: 70 },
+    camera: { offset: [-10, 4, 18], min: 7.5, max: 70 },
     pois: [
+      { id: 'jezero', name: '예제로 분화구', sub: '퍼서비어런스 착륙지', lat: 18.44, lon: 77.45 },
       { id: 'olympus', name: '올림푸스 몬스', sub: '태양계 최대 화산 · 높이 21.9 km', lat: 18, lon: -134 },
       { id: 'marineris', name: '마리네리스 협곡', sub: '길이 4,000 km의 대협곡', lat: -14, lon: -59 },
     ],
   },
   {
-    id: 'jupiter', nav: 'JUPITER', designation: 'JUPITER · SOL V', name: 'JUPITER',
+    id: 'jupiter', label: '목성', nav: 'JUPITER', designation: 'JUPITER · SOL V', name: 'JUPITER',
     blurb: '태양계 최대 가스 행성. 수백 년을 이어온 거대 폭풍, 대적점이 소용돌이칩니다.', hint: HINT,
     stats: [
       { k: '지름', v: '139,820 km' }, { k: '태양까지', v: '778.5M km' },
@@ -125,7 +126,7 @@ export const BODIES = [
     camera: { offset: [4, 10, 56], min: 24, max: 180 },
   },
   {
-    id: 'io', nav: 'IO', designation: 'IO · JUPITER I', name: 'IO',
+    id: 'io', label: '이오', nav: 'IO', designation: 'IO · JUPITER I', name: 'IO',
     blurb: '태양계에서 화산 활동이 가장 활발한 천체. 유황이 표면을 노랗게 물들입니다.', hint: HINT,
     parentNav: 'jupiter',
     stats: [
@@ -137,7 +138,7 @@ export const BODIES = [
     camera: { offset: [1, 2, 11], min: 4, max: 55 },
   },
   {
-    id: 'europa', nav: 'EUROPA', designation: 'EUROPA · JUPITER II', name: 'EUROPA',
+    id: 'europa', label: '유로파', nav: 'EUROPA', designation: 'EUROPA · JUPITER II', name: 'EUROPA',
     blurb: '얼음 표면 아래 거대한 바다가 있을 것으로 추정되는 위성. 생명 탐사의 핵심 후보입니다.', hint: HINT,
     parentNav: 'jupiter',
     stats: [
@@ -149,7 +150,7 @@ export const BODIES = [
     camera: { offset: [1, 2, 10], min: 3.5, max: 50 },
   },
   {
-    id: 'ganymede', nav: 'GANYMEDE', designation: 'GANYMEDE · JUPITER III', name: 'GANYMEDE',
+    id: 'ganymede', label: '가니메데', nav: 'GANYMEDE', designation: 'GANYMEDE · JUPITER III', name: 'GANYMEDE',
     blurb: '태양계 최대 위성. 수성보다 크며 자체 자기장을 가집니다.', hint: HINT,
     parentNav: 'jupiter',
     stats: [
@@ -161,7 +162,7 @@ export const BODIES = [
     camera: { offset: [1, 2, 13], min: 4.5, max: 60 },
   },
   {
-    id: 'callisto', nav: 'CALLISTO', designation: 'CALLISTO · JUPITER IV', name: 'CALLISTO',
+    id: 'callisto', label: '칼리스토', nav: 'CALLISTO', designation: 'CALLISTO · JUPITER IV', name: 'CALLISTO',
     blurb: '태양계에서 가장 많은 충돌구로 뒤덮인 천체. 매우 오래된 표면을 가집니다.', hint: HINT,
     parentNav: 'jupiter',
     stats: [
@@ -173,7 +174,7 @@ export const BODIES = [
     camera: { offset: [1, 2, 12], min: 4.5, max: 58 },
   },
   {
-    id: 'saturn', nav: 'SATURN', designation: 'SATURN · SOL VI', name: 'SATURN',
+    id: 'saturn', label: '토성', nav: 'SATURN', designation: 'SATURN · SOL VI', name: 'SATURN',
     blurb: '얼음과 암석 조각으로 이루어진 장대한 고리를 두른 가스 행성입니다.', hint: HINT,
     stats: [
       { k: '지름', v: '116,460 km' }, { k: '태양까지', v: '1.43B km' },
@@ -186,7 +187,7 @@ export const BODIES = [
     camera: { offset: [16, 16, 62], min: 22, max: 190 },
   },
   {
-    id: 'titan', nav: 'TITAN', designation: 'TITAN · SATURN VI', name: 'TITAN',
+    id: 'titan', label: '타이탄', nav: 'TITAN', designation: 'TITAN · SATURN VI', name: 'TITAN',
     blurb: '두꺼운 대기와 메탄 호수를 가진 토성 최대 위성. 지구를 닮은 액체 순환이 있습니다.', hint: HINT,
     parentNav: 'saturn',
     stats: [
@@ -198,7 +199,7 @@ export const BODIES = [
     camera: { offset: [2, 3, 14], min: 5, max: 60 },
   },
   {
-    id: 'enceladus', nav: 'ENCELADUS', designation: 'ENCELADUS · SATURN II', name: 'ENCELADUS',
+    id: 'enceladus', label: '엔셀라두스', nav: 'ENCELADUS', designation: 'ENCELADUS · SATURN II', name: 'ENCELADUS',
     blurb: '남극에서 물 기둥을 분출하는 얼음 위성. 표면이 태양빛을 거의 다 반사합니다.', hint: HINT,
     parentNav: 'saturn',
     stats: [
@@ -210,7 +211,7 @@ export const BODIES = [
     camera: { offset: [1, 2, 8], min: 3, max: 40 },
   },
   {
-    id: 'uranus', nav: 'URANUS', designation: 'URANUS · SOL VII', name: 'URANUS',
+    id: 'uranus', label: '천왕성', nav: 'URANUS', designation: 'URANUS · SOL VII', name: 'URANUS',
     blurb: '옆으로 누워 자전하는 얼음 거대 행성. 대기의 메탄이 청록빛을 띠게 합니다.', hint: HINT,
     stats: [
       { k: '지름', v: '50,724 km' }, { k: '태양까지', v: '2.87B km' },
@@ -223,7 +224,7 @@ export const BODIES = [
     camera: { offset: [6, 8, 42], min: 16, max: 140 },
   },
   {
-    id: 'neptune', nav: 'NEPTUNE', designation: 'NEPTUNE · SOL VIII', name: 'NEPTUNE',
+    id: 'neptune', label: '해왕성', nav: 'NEPTUNE', designation: 'NEPTUNE · SOL VIII', name: 'NEPTUNE',
     blurb: '태양계에서 가장 먼 행성. 초속 600 m에 이르는 태양계 최강의 바람이 붑니다.', hint: HINT,
     stats: [
       { k: '지름', v: '49,244 km' }, { k: '태양까지', v: '4.50B km' },
@@ -235,7 +236,7 @@ export const BODIES = [
     camera: { offset: [4, 8, 40], min: 16, max: 130 },
   },
   {
-    id: 'pluto', nav: 'PLUTO', designation: 'PLUTO · KUIPER BELT', name: 'PLUTO',
+    id: 'pluto', label: '명왕성', nav: 'PLUTO', designation: 'PLUTO · KUIPER BELT', name: 'PLUTO',
     blurb: '카이퍼 벨트의 왜소행성. 질소 얼음으로 된 하트 모양 평원, 톰보 영역이 펼쳐집니다.', hint: HINT,
     stats: [
       { k: '지름', v: '2,377 km' }, { k: '태양까지', v: '5.9B km' },

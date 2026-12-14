@@ -64,10 +64,11 @@ export function atmosphereMaterial(THREE, color, sunDir) {
       ' gl_Position = projectionMatrix*mv; }',
     fragmentShader:
       'varying vec3 vN; varying vec3 vP; varying vec3 vWN; uniform vec3 glowColor; uniform vec3 uSunDir;' +
-      ' void main(){ vec3 vd = normalize(-vP); float fres = pow(0.74 - dot(vN, vd), 3.2); fres = clamp(fres,0.0,1.0);' +
+      ' void main(){ vec3 vd = normalize(-vP); float mu = max(0.0, dot(normalize(vN), vd));' +
+      ' float fres = smoothstep(0.0, 0.24, mu) * exp(-7.5 * max(0.0, mu - 0.24));' +
       ' float day = smoothstep(-0.4, 0.28, dot(normalize(vWN), normalize(uSunDir)));' +
-      ' gl_FragColor = vec4(glowColor, fres * day); }',
-    side: THREE.BackSide,
+      ' gl_FragColor = vec4(glowColor, fres * day * 0.78); }',
+    side: THREE.FrontSide,
     blending: THREE.AdditiveBlending,
     transparent: true,
     depthWrite: false,
@@ -85,8 +86,8 @@ export function nightLightsPatch(nightTex, sunDir) {
       .replace(
         '#include <emissivemap_fragment>',
         '#include <emissivemap_fragment>\nvec3 vsun = normalize((viewMatrix * vec4(uSunDir,0.0)).xyz);\n' +
-          'float nd = dot(normalize(vNormal), vsun);\nfloat nf = smoothstep(0.02, -0.25, nd);\n' +
-          'totalEmissiveRadiance += texture2D(nightMap, vMapUv).rgb * nf * 1.15;'
+          'float nd = dot(normalize(vNormal), vsun);\nfloat nf = 1.0 - smoothstep(-0.25, 0.02, nd);\n' +
+          'totalEmissiveRadiance += texture2D(nightMap, vMapUv).rgb * nf * vec3(1.0, 0.76, 0.46);'
       );
   };
 }

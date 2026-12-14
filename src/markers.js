@@ -10,9 +10,21 @@ function latLon(THREE, lat, lon, R) {
   );
 }
 
-export function createMarkers(THREE, labelHost, placed, onSelect) {
+export function createMarkers(THREE, labelHost, placed, onSelect, onSelectBody) {
   const labels = [];
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), q1 = new THREE.Quaternion();
+
+  // Project names in the overview so small bodies have usable targets too.
+  const destinations = placed.filter(({ body }) => !body.parentNav && body.id !== 'moon')
+    .map(({ body, group }, index) => {
+      const button = document.createElement('button');
+      button.className = 'body-label' + (index % 2 ? ' above' : '');
+      button.textContent = body.label;
+      button.hidden = true;
+      button.onclick = () => onSelectBody(body.navIndex);
+      labelHost.append(button);
+      return { button, group };
+    });
 
   // `placed` items: { body, group } — only those with pois get markers.
   for (const { body, group } of placed) {
@@ -26,6 +38,8 @@ export function createMarkers(THREE, labelHost, placed, onSelect) {
       group.add(anchor);
 
       const el = document.createElement('button');
+      el.title = p.sub;
+      el.setAttribute('aria-label', p.name + ' 촬영 기록 보기');
       el.className = 'poi-marker';
       const dot = document.createElement('span');
       dot.className = 'poi-dot';
@@ -37,11 +51,27 @@ export function createMarkers(THREE, labelHost, placed, onSelect) {
       el.addEventListener('click', (ev) => { ev.stopPropagation(); onSelect(p); });
       labelHost.appendChild(el);
 
-      labels.push({ el, dot, tag, anchor, group, stationIdx: body.navIndex, id: p.id, normal: local.clone().normalize() });
+      labels.push({ el, anchor, group, stationIdx: body.navIndex, normal: local.clone().normalize() });
     }
   }
 
-  function update(camera, targetStation, flying, currentPoiId, w, h) {
+  function update(camera, targetStation, flying, w, h) {
+    const occupied = [];
+    for (const { button, group } of destinations) {
+      if (targetStation || flying) {
+        if (!button.hidden) button.hidden = true;
+        continue;
+      }
+      const p = group.getWorldPosition(v1).project(camera);
+      const x = (p.x + 1) * w / 2, y = (1 - p.y) * h / 2;
+      const yLabel = y + (button.classList.contains('above') ? -57 : 57);
+      const overlaps = occupied.some(([a,b]) => Math.abs(x-a) < 43 && Math.abs(yLabel-b) < 38);
+      button.hidden = overlaps || Math.abs(p.z) > 1 || x < 10 || x > w-10 || yLabel < 20 || yLabel > h-20;
+      if (!button.hidden) {
+        occupied.push([x,yLabel]);
+        button.style.transform = 'translate(' + x + 'px,' + yLabel + 'px) translate(-50%, -50%)';
+      }
+    }
     for (let i = 0; i < labels.length; i++) {
       const L = labels[i];
       const wp = L.anchor.getWorldPosition(v1);
@@ -53,14 +83,13 @@ export function createMarkers(THREE, labelHost, placed, onSelect) {
       const inView = proj.z < 1 && proj.x > -1.1 && proj.x < 1.1 && proj.y > -1.1 && proj.y < 1.1;
       let op = 0;
       if (onStation && inView && facing > 0.04) op = Math.min(1, (facing - 0.04) * 3.4);
-      const active = currentPoiId === L.id;
+      L.el.disabled = op <= 0.45;
       if (op > 0.01) {
         const x = (proj.x * 0.5 + 0.5) * w, y = (-proj.y * 0.5 + 0.5) * h;
         L.el.style.transform = 'translate(' + x + 'px, ' + y + 'px) translateY(-50%)';
-        L.el.style.opacity = active ? 1 : op;
+        L.el.style.opacity = op;
         L.el.style.pointerEvents = op > 0.45 ? 'auto' : 'none';
-        L.dot.style.transform = active ? 'scale(1.55)' : 'scale(1)';
-        L.tag.style.color = active ? '#7fb8ff' : '#eaf1fb';
+        L.el.classList.toggle('flip', x > w - 155 || (w > 820 && x > w * .56));
       } else if (L.el.style.opacity !== '0') {
         L.el.style.opacity = '0';
         L.el.style.pointerEvents = 'none';

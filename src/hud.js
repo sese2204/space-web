@@ -1,102 +1,110 @@
-// Vanilla HUD: reads the body data and updates the overlay panels. No React,
-// no template runtime — just direct DOM writes against the markup in index.html.
-import { OVERVIEW, BODIES, NAV } from './bodies.js';
+import { createExplorer } from './explore.js';
+import { OVERVIEW, BODIES } from './bodies.js';
 
-const stationData = (i) => (i === 0 ? OVERVIEW : BODIES[i - 1]);
+const stations = [OVERVIEW, ...BODIES];
 
-function fmtCoord(p) {
-  return Math.abs(p.lat).toFixed(1) + '°' + (p.lat >= 0 ? 'N' : 'S') +
-    '   ' + Math.abs(p.lon).toFixed(1) + '°' + (p.lon >= 0 ? 'E' : 'W');
-}
+export function createHud(root, start, { onGo, onView }) {
+  const q = sel => root.querySelector(sel);
+  const nav = q('.station-nav');
+  const station = q('.station');
+  const facts = q('.facts');
+  const focus = q('.focus-toggle');
+  const explorer = createExplorer(root, onView);
+  let current;
 
-export function createHud(root, { onGo, onClosePoi }) {
-  const q = (sel) => root.querySelector(sel);
-  const nameBlock = q('.name-block');
-  const desigEl = q('.name-block .designation');
-  const nameEl = q('.name-block h1');
-  const blurbEl = q('.name-block .blurb');
-  const panelDesig = q('.data-panel .panel-desig');
-  const statsEl = q('.data-panel .stats');
-  const hintEl = q('.nav-hint .hint-text');
-  const navEl = q('.station-nav');
-  const card = q('#poi-card');
-
-  const navButtons = NAV.map((label, i) => {
-    const body = i === 0 ? null : BODIES[i - 1];
+  const buttons = stations.map((body, i) => {
     const b = document.createElement('button');
-    b.className = 'nav-item' + (body && body.parentNav ? ' is-moon' : '');
-    b.innerHTML = '<span class="nav-tick"></span><span class="nav-label"></span><span class="nav-idx"></span>';
-    b.querySelector('.nav-label').textContent = label;
-    b.querySelector('.nav-idx').textContent = String(i + 1).padStart(2, '0');
-    b.addEventListener('click', () => go(i));
-    navEl.appendChild(b);
+    b.className = 'nav-item' + (body.parentNav ? ' is-moon' : '');
+    b.dataset.body = body.id || 'system';
+    b.innerHTML = '<i aria-hidden="true"></i><span></span>';
+    b.querySelector('span').textContent = body.label;
+    b.setAttribute('aria-label', body.label);
+    b.title = body.id ? body.name : '태양계 전체 · 시간 여행 · 심우주 사진';
+    b.onclick = () => go(i);
+    nav.append(b);
     return b;
   });
 
-  let current = -1;
+  function keepVisible() {
+    const btn = buttons[current];
+    if (nav.scrollWidth > nav.clientWidth) {
+      const reserved = buttons[0].offsetWidth;
+      nav.scrollLeft = current ? btn.offsetLeft + (btn.offsetWidth - nav.clientWidth - reserved) / 2 : 0;
+    } else {
+      const group = BODIES.filter(b => b.parentNav && b.parentNav === stations[current].id);
+      const end = buttons[current + group.length];
+      const bottom = end.offsetTop + end.offsetHeight;
+      if (bottom > nav.scrollTop + nav.clientHeight) nav.scrollTop = bottom - nav.clientHeight;
+      if (btn.offsetTop < nav.scrollTop) nav.scrollTop = btn.offsetTop;
+    }
+  }
+
+  function toggleHud() {
+    const hidden = root.classList.toggle('focused');
+    const label = hidden ? '정보 보이기' : '정보 숨기기';
+    focus.setAttribute('aria-pressed', String(hidden));
+    focus.setAttribute('aria-label', label);
+    focus.title = label + ' (H)';
+    if (!hidden) keepVisible();
+  }
+  focus.onclick = toggleHud;
+  document.addEventListener('keydown', e => {
+    if (root.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.key.toLowerCase() === 'h' || (e.key === 'Escape' && root.classList.contains('focused'))) toggleHud();
+    else if (e.key === 'Escape' && facts.open) facts.open = false;
+  });
 
   function setStation(i) {
-    const s = stationData(i);
-    desigEl.textContent = s.designation;
-    nameEl.textContent = s.name;
-    blurbEl.textContent = s.blurb;
-    panelDesig.textContent = s.designation;
-    hintEl.textContent = s.hint;
-
-    statsEl.innerHTML = '';
-    for (const row of s.stats) {
-      const el = document.createElement('div');
-      el.className = 'stat-row';
-      el.innerHTML = '<span class="stat-k"></span><span class="stat-v"></span>';
-      el.querySelector('.stat-k').textContent = row.k;
-      el.querySelector('.stat-v').textContent = row.v;
-      statsEl.appendChild(el);
-    }
-
-    // Moons collapse into their parent: a gas giant's moons only appear in the
-    // rail while that planet (or one of its own moons) is the active station.
-    const activeBody = i === 0 ? null : BODIES[i - 1];
-    const activeParent = activeBody
-      ? (activeBody.parentNav || (BODIES.some((b) => b.parentNav === activeBody.id) ? activeBody.id : null))
-      : null;
-    navButtons.forEach((b, idx) => {
-      b.classList.toggle('active', idx === i);
-      const body = idx === 0 ? null : BODIES[idx - 1];
-      if (body && body.parentNav) b.classList.toggle('nav-hidden', body.parentNav !== activeParent);
-    });
-
-    // Keep the active station in view. On desktop this nudges the vertical
-    // rail; on the mobile horizontal strip it centres the chip so the moons
-    // that just expanded beside it become visible. Deferred a frame so the
-    // hidden-class toggles above have settled the layout first.
-    const activeBtn = navButtons[i];
-    if (activeBtn) {
-      requestAnimationFrame(() => activeBtn.scrollIntoView({ block: 'nearest', inline: 'center' }));
-    }
-
-    // Re-trigger the reveal animation on the name block.
-    nameBlock.classList.remove('exo-fade');
-    void nameBlock.offsetWidth;
-    nameBlock.classList.add('exo-fade');
     current = i;
+    const body = stations[i];
+    station.dataset.body = body.id || 'system';
+    q('.designation').textContent = body.name;
+    q('h1').textContent = body.label;
+    q('.blurb').textContent = body.blurb;
+    q('.hint-text').textContent = body.hint;
+    facts.open = false;
+    q('.facts summary').textContent = body.id ? body.label + ' 정보' : '태양계 정보';
+    q('.stats').replaceChildren(...body.stats.flatMap(({ k, v }) => {
+      const key = document.createElement('dt');
+      const value = document.createElement('dd');
+      key.textContent = k;
+      value.textContent = v;
+      return [key, value];
+    }));
+    explorer.setStation(body);
+    station.scrollTop = 0;
+    const parent = body.parentNav || body.id;
+    buttons.forEach((button, idx) => {
+      button.setAttribute('aria-current', String(idx === i));
+      const owner = stations[idx].parentNav;
+      button.hidden = !!owner && owner !== parent;
+    });
+    keepVisible();
   }
 
   function go(i) {
-    hidePoi();
-    if (i !== current) setStation(i);
+    if (root.classList.contains('focused')) toggleHud();
+    // A second tap on the same globe shouldn't move the camera away from
+    // the spot someone has just rotated into view.
+    if (current === i) {
+      facts.open = false;
+      station.scrollTop = 0;
+      return;
+    }
+    setStation(i);
     onGo(i);
   }
-
-  function showPoi(poi) {
-    card.querySelector('.poi-name').textContent = poi.name;
-    card.querySelector('.poi-sub').textContent = poi.sub;
-    card.querySelector('.poi-coord').textContent = fmtCoord(poi);
-    card.classList.add('open');
-  }
-  function hidePoi() { card.classList.remove('open'); }
-
-  card.querySelector('.poi-close').addEventListener('click', () => { hidePoi(); onClosePoi(); });
-
-  setStation(0);
-  return { setStation, showPoi, hidePoi, go };
+  facts.ontoggle = () => {
+    if (facts.open) station.scrollTop = station.scrollHeight;
+    else station.scrollTop = 0;
+  };
+  // Leave the globe in place while the user expands the information sheet.
+  new ResizeObserver(() => {
+    if (station.clientHeight && !facts.open) {
+      root.style.setProperty('--sheet-height', station.clientHeight + 'px');
+    }
+  }).observe(station);
+  setStation(start);
+  window.addEventListener('resize', keepVisible);
+  return { station: () => current, showPoi: explorer.showPoi, go };
 }

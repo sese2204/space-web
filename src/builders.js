@@ -3,7 +3,8 @@
 import { TEX, PTEX } from './config.js';
 import { atmosphereMaterial, nightLightsPatch, proceduralMoonMaterial } from './shaders.js';
 
-const url = (base, file) => (base === 'TEX' ? TEX : PTEX) + file;
+const bases = { TEX, PTEX, LRO: new URL('../media/maps/', import.meta.url).href };
+const url = (base, file) => bases[base] + file;
 
 // Soft radial sprite used for the sun's layered corona. Cached — one canvas
 // texture is enough for every glow layer.
@@ -79,7 +80,7 @@ export function buildBody(THREE, loader, sRGB, body, sunDir) {
       shininess: r.shininess,
       specular: new THREE.Color(r.specular),
     });
-    const nightTex = loader.load(url(r.base, r.night));
+    const nightTex = sRGB(loader.load(url(r.base, r.night)));
     mat.onBeforeCompile = nightLightsPatch(nightTex, sunDir);
     mesh = new THREE.Mesh(new THREE.SphereGeometry(r.radius, 96, 96), mat);
     group.add(mesh);
@@ -102,6 +103,8 @@ export function buildBody(THREE, loader, sRGB, body, sunDir) {
     if (r.tex.bump) { opts.bumpMap = loader.load(url(r.base, r.tex.bump)); opts.bumpScale = r.bumpScale || 0.05; }
     if (r.color != null) opts.color = r.color;
     mesh = new THREE.Mesh(new THREE.SphereGeometry(r.radius, 80, 80), new THREE.MeshPhongMaterial(opts));
+    // The Mars basemap runs from 0° to 360°, unlike the other maps.
+    if (r.mapCenter) mesh.rotation.y = THREE.MathUtils.degToRad(r.mapCenter);
     group.add(mesh);
   }
 

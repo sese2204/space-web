@@ -30,11 +30,14 @@ export function createCameraController(THREE, controls, station0) {
     controls.maxDistance = 4000;
   }
 
-  function update() {
+  function update(frames) {
     if (flying) {
-      controls.object.position.lerp(flyPos, 0.06);
-      controls.target.lerp(flyTarget, 0.06);
-      if (controls.object.position.distanceTo(flyPos) < 0.6) {
+      const amount = 1 - 0.93 ** frames;
+      controls.object.position.lerp(flyPos, amount);
+      controls.target.lerp(flyTarget, amount);
+      if (controls.object.position.distanceTo(flyPos) < 0.6 && controls.target.distanceTo(flyTarget) < 0.6) {
+        controls.object.position.copy(flyPos);
+        controls.target.copy(flyTarget);
         flying = false;
         controls.enabled = true;
         if (pendingBounds) {

@@ -1,3 +1,4 @@
+import { journal } from './journal.js';
 import { observations } from './observations.js';
 import { BODIES } from './bodies.js';
 
@@ -134,11 +135,12 @@ export function createArchive(root, onView) {
     clear();
     index = (i + records.length) % records.length;
     const item = records[index];
+    journal.mark("photo/"+item.id);
     const body = BODIES.find(b => observations[b.id].includes(item));
     const marker = body?.pois?.find(p => p.id === item.poi);
     const coords = marker ? '  ·  지점 ' + Math.abs(marker.lat).toFixed(2) + '°' + (marker.lat < 0 ? 'S' : 'N')
       + '  ' + Math.abs(marker.lon).toFixed(2) + '°' + (marker.lon < 0 ? 'W' : 'E') : '';
-    dialog.querySelector('.record-meta').textContent = [item.region || body?.nav, kindLabel[item.kind], item.mission].join('  /  ') + coords;
+    dialog.querySelector('.record-meta').textContent = [item.region || body?.nav, kindLabel[item.kind], item.mission].filter(Boolean).join('  /  ') + coords;
     dialog.querySelector('h2').textContent = item.title;
     dialog.querySelector('.caption p').textContent = item.description;
     credits.replaceChildren(item.credit + '  ', sourceLink('원본', item.source));

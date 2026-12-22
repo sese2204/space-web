@@ -1,3 +1,4 @@
+import { journal } from './journal.js';
 import { createExplorer } from './explore.js';
 import { OVERVIEW, BODIES } from './bodies.js';
 
@@ -28,8 +29,10 @@ export function createHud(root, start, { onGo, onView }) {
   function keepVisible() {
     const btn = buttons[current];
     if (nav.scrollWidth > nav.clientWidth) {
-      const reserved = buttons[0].offsetWidth;
-      nav.scrollLeft = current ? btn.offsetLeft + (btn.offsetWidth - nav.clientWidth - reserved) / 2 : 0;
+      const left = btn.offsetLeft - 16;
+      const right = left + btn.offsetWidth + 32;
+      if (!current || left < nav.scrollLeft) nav.scrollLeft = Math.max(0,left);
+      else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth;
     } else {
       const group = BODIES.filter(b => b.parentNav && b.parentNav === stations[current].id);
       const end = buttons[current + group.length];
@@ -58,13 +61,19 @@ export function createHud(root, start, { onGo, onView }) {
     current = i;
     const body = stations[i];
     station.dataset.body = body.id || 'system';
+    if (body.id) journal.mark('body/'+body.id);
     q('.designation').textContent = body.name;
     q('h1').textContent = body.label;
     q('.blurb').textContent = body.blurb;
-    q('.hint-text').textContent = body.hint;
+    q('.hint-text').textContent = body.id==='earth' ? '드래그로 회전 · 휠을 끝까지 내리면 우주 여행' : body.hint;
     facts.open = false;
-    q('.facts summary').textContent = body.id ? body.label + ' 정보' : '태양계 정보';
-    q('.stats').replaceChildren(...body.stats.flatMap(({ k, v }) => {
+    q('.facts summary').textContent = body.id ? body.label + ' 정보' : '정보 · 방문 기록';
+    const stats = body.stats.slice();
+    if (!body.id) {
+      stats.push({k:'방문한 천체',v:journal.count('body/')+' / '+BODIES.length});
+      stats.push({k:'열어 본 촬영 기록',v:journal.count('photo/')+'개'});
+    }
+    q('.stats').replaceChildren(...stats.flatMap(({ k, v }) => {
       const key = document.createElement('dt');
       const value = document.createElement('dd');
       key.textContent = k;
@@ -76,6 +85,7 @@ export function createHud(root, start, { onGo, onView }) {
     const parent = body.parentNav || body.id;
     buttons.forEach((button, idx) => {
       button.setAttribute('aria-current', String(idx === i));
+      button.classList.toggle('visited',journal.has('body/'+stations[idx].id));
       const owner = stations[idx].parentNav;
       button.hidden = !!owner && owner !== parent;
     });
@@ -95,7 +105,10 @@ export function createHud(root, start, { onGo, onView }) {
     onGo(i);
   }
   facts.ontoggle = () => {
-    if (facts.open) station.scrollTop = station.scrollHeight;
+    if (facts.open) {
+      if (!current) q('.stats dd:last-child').textContent = journal.count('photo/')+'개';
+      station.scrollTop = station.scrollHeight;
+    }
     else station.scrollTop = 0;
   };
   // Leave the globe in place while the user expands the information sheet.
@@ -106,5 +119,5 @@ export function createHud(root, start, { onGo, onView }) {
   }).observe(station);
   setStation(start);
   window.addEventListener('resize', keepVisible);
-  return { station: () => current, showPoi: explorer.showPoi, go };
+  return { station: () => current, showPoi: explorer.showPoi, zoomOut: explorer.zoomOut, resume: explorer.resume, go };
 }

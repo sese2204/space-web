@@ -15,13 +15,36 @@ Three.js로 태양계를 탐색하다가 우주선과 탐사 로버가 촬영한
 - **태양계 전체**에서 행성 이름을 눌러 이동하거나 ‘시간 여행’과 ‘심우주 사진’을 엽니다.
 - **H**로 화면 정보를 숨기거나 복원합니다. 기록 화면에서는 좌우 방향키로 자료를 바꾸고 Esc로 한 단계씩 돌아갑니다. 확대된 사진이나 파노라마에 초점을 두면 방향키로 화면 안을 이동합니다.
 
+## 우주 여행
+
+행성에서 원하는 장면을 고른 뒤 재생하거나 하단 막대를 움직입니다. 사진을 열면 시뮬레이션이 멈추고, 닫으면 이어집니다. 아래 링크는 위의 로컬 서버를 실행한 상태에서 사용할 수 있습니다.
+
+| 출발지 | 장면과 조작 |
+| --- | --- |
+| 지구 | **우주 끝까지**에서 도시를 고르거나 위치 사용을 허용합니다. ‘지금 하늘’은 해당 지점의 현재 항성 방향을 표시합니다. 지구 화면에서 휠을 끝까지 내리거나 두 손가락을 모아도 [달 궤도 근처](http://127.0.0.1:8201/#trip/earth/scale/300)로 이어집니다. 마지막 점을 누르면 돌아옵니다. |
+| 지구 | **우주 유영**에서 드래그로 시선을 돌리고 WASD나 화면 화살표로 추진합니다. ‘정지’는 관성 이동을 멈추고 ‘복귀’는 위치와 방향을 되돌립니다. 안전줄의 길이는 체험용 설정입니다. |
+| 토성 | [고리 사이 비행](http://127.0.0.1:8201/#trip/saturn/rings/700)에서 ‘뒤돌아보기’를 눌러 토성과 얼음 입자를 번갈아 봅니다. 입자 크기와 고리의 폭, 속도를 연출했습니다. |
+| 태양계 전체 | [블랙홀 접근](http://127.0.0.1:8201/#trip/system/hole/170)에서 위아래로 드래그합니다. [보이저 1호](http://127.0.0.1:8201/#trip/system/voyager/750)는 1977년부터 2012년까지 다섯 장면을 따라갑니다. 2012년 장면에서는 1990년의 지구 사진을 다시 봅니다. |
+| 태양계 전체 | **우주 규모 비교**는 지름의 비율, 산의 높이, 화성 위 한국 본토의 크기를 비교합니다. ‘정보 · 방문 기록’에는 방문한 천체와 열어 본 자료 수가 표시됩니다. |
+| 태양·지구·달·화성·목성·이오·토성·타이탄·엔셀라두스·해왕성 | 홍염, 오로라, 지구돋이, 푸른 일몰, 대적점, 화산, 육각형 제트류, 메테인 비, 얼음 분수, 폭풍을 연출했습니다. ‘실제 사진’은 관련 관측 자료입니다. 타이탄처럼 현상 자체를 촬영한 사진이 없는 경우에는 해당 천체의 사진을 보여 줍니다. |
+| 수성·금성·화성 | **탐사선 내구 시험**에서 단열막과 내압 외피를 조합합니다. 장비 사양과 시간, 고장 판정은 게임용 설정이며 실제 탐사선의 성능을 예측할 수 없습니다. |
+
+위 체험의 **도구**에서 화면 글자가 없는 PNG를 저장하거나 진행 지점을 링크로 복사합니다. 기기가 지원하면 사진 공유, 합성 효과음, 기울기 조작을 사용할 수 있습니다. 공유 링크에는 천체, 체험 종류, 진행률만 담습니다. 시선, 장비, 개인 위치는 공유되지 않습니다. 기기 위치와 방향은 사용자가 기능을 켰을 때만 요청합니다. 앱은 좌표를 서버에 보내거나 저장하지 않습니다. 방문한 항목의 ID만 브라우저의 `exoscape.visits.v1`에 저장합니다. 기기의 동작 줄이기 설정을 켜면 정지 상태로 시작합니다.
+
+### 여행 자료와 모델의 범위
+
+- 지구에는 [NASA Blue Marble 2004년 7월](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/), 화성 비교에는 [USGS Viking MDIM 2.1 색상 모자이크](https://astrogeology.usgs.gov/search/map/mars_viking_colorized_global_mosaic_232m) 1km판을 사용했습니다. [Natural Earth 1:50m](https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-admin-0-countries-2/)의 한국 본토 경계를 접평면으로 근사했습니다. 산 높이는 지구 해수면과 화성 기준면에서 각각 재며 가로 폭은 임의입니다.
+- [NASA VTAD 우주정거장](https://science.nasa.gov/resource/international-space-station-3d-model/)과 [보이저](https://science.nasa.gov/resource/voyager-3d-model/) GLB를 glTF Transform으로 단순화하고 WebP와 Meshopt로 압축했습니다. ISS가 로딩되는 동안 간략한 모형을 그립니다. [보이저 1호 주요 사건](https://science.nasa.gov/mission/voyager/voyager-1/)을 장면으로 재구성했으며 비행 경로와 시간 간격은 축척을 조정했습니다. 추가 사진 9장의 자료 ID, 크레딧과 원본은 `src/field-notes.js`에 있습니다.
+- [NASA 블랙홀 시각화](https://science.nasa.gov/svs/black-hole-with-accretion-disk-visualization/)를 참고했습니다. 비회전 모형에서 슈바르츠실트 반지름을 단위로 광선을 수치 적분합니다. 얇은 원반과 만나는 지점을 구하고 접근하는 쪽의 밝기를 강조합니다. 낙하 속도와 시야각은 연출하며, 표시 시간은 해당 반지름에 정지한 시계와 먼 곳의 시계 사이의 비입니다. 지평선 바깥에서 끝납니다.
+- 우주 규모의 단계별 거리는 개략적인 값입니다. 도시 표식은 전 지구 지도 위의 위치이며 건물이나 도로가 보이는 해상도는 아닙니다. 은하와 대규모 구조는 절차적으로 그립니다. 현재 하늘은 HYG 항성 목록과 Astronomy Engine 항성시로 지평 좌표를 구합니다. 세차, 대기 굴절, 날씨, 낮의 산란과 광공해를 생략합니다. 방향은 드래그와 상대적인 기기 회전으로 조작합니다.
+
 ## 자료와 출처
 
 `src/observations.js`에 제목, 캡션, 임무, 제작 기관과 개별 원본 링크를 기록했습니다. 미리보기는 `media/thumb/`에서 가져오고 큰 파일은 선택한 뒤에만 엽니다. 공개 또는 상업적 재사용 전에는 [NASA 미디어 지침](https://www.nasa.gov/nasa-brand-center/images-and-media/)과 각 원본의 기관별 크레딧, 인물 관련 조건을 확인하세요.
 
 | 자료 | 원본과 적용 방식 |
 | --- | --- |
-| 우주 사진 25개 | [NASA Image and Video Library](https://images.nasa.gov/)의 자료 ID를 파일명으로 유지하고 웹용 WebP로 변환했습니다. 합성, 의사색, 대비 강화 등 원자료의 처리 정보를 캡션에 표시했습니다. |
+| 기본 천체 사진 25개 | [NASA Image and Video Library](https://images.nasa.gov/)의 자료 ID를 파일명으로 유지하고 웹용 WebP로 변환했습니다. 합성, 의사색, 대비 강화 등 원자료의 처리 정보를 캡션에 표시했습니다. |
 | 화성 착륙 | [NASA/JPL-Caltech, SVS](https://science.nasa.gov/svs/perseverance-rovers-descent-and-touchdown-on-mars/)에서 공개한 1080p 영상 중 02:31–03:10을 720p로 변환했습니다. 음성은 지구 관제실에서 녹음했습니다. |
 | 화성 파노라마 | [Mastcam-Z, PIA24264](https://science.nasa.gov/photojournal/mastcam-zs-first-360-degree-panorama/)의 142장 모자이크를 수평으로 이어 보여줍니다. 카메라가 담은 상하 범위 안에서만 움직입니다. |
 | 화성 현장음 | [SuperCam, Sol 1](https://science.nasa.gov/resource/first-audio-recording-of-sounds-on-mars/)의 20초 MP3입니다. 마이크가 수납된 상태라 약한 바람이 먹먹하게 녹음됐습니다. |
@@ -50,7 +73,7 @@ Three.js로 태양계를 탐색하다가 우주선과 탐사 로버가 촬영한
 ### 관측 자료와 계산
 
 - 이글 창밖 사진은 [Project Apollo Archive의 AS11-37-5449](https://commons.wikimedia.org/wiki/File:AS11-37-5449_(21657391936).jpg)입니다. [NASA 아폴로 11호 사진 목록](https://www.nasa.gov/wp-content/uploads/static/history/alsj/a11/images11.html)에서 촬영 위치를 확인할 수 있습니다. 추가된 우주선과 심우주 자료의 원본 링크와 크레딧은 `src/explore.js`에 있습니다.
-- [Astronomy Engine 2.1.19](https://github.com/cosinekitty/astronomy/tree/v2.1.19) JS 모듈을 `src/vendor/astronomy.mjs`에 포함했습니다. 저작권과 MIT 라이선스는 파일 상단에 보존했습니다. 시간 여행을 열 때만 로드합니다.
+- [Astronomy Engine 2.1.19](https://github.com/cosinekitty/astronomy/tree/v2.1.19) JS 모듈을 `src/vendor/astronomy.mjs`에 포함했습니다. 저작권과 MIT 라이선스는 파일 상단에 보존했습니다. 시간 여행과 지구의 우주 규모 체험에서 불러옵니다.
 - 시간 여행은 태양 중심 위치를 J2000 황도 좌표계로 바꿔 황경과 거리를 그립니다. 반경은 로그로 압축하고 황위는 생략했습니다. 배경 궤도선은 J2000부터 공전 한 주기를 샘플링한 안내선입니다. 지구 전체의 다음 일식과 월식의 종류와 최대 시각을 계산합니다. 모식도의 그림자 이동과 상대 크기는 개념 설명용입니다. 지역별 가시성은 [NASA 식 자료](https://eclipse.gsfc.nasa.gov/)를 확인하세요.
 
 ## 남아 있는 개선점

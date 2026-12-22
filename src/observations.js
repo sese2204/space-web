@@ -1,3 +1,4 @@
+import { fieldNotes } from './field-notes.js';
 // NASA Image and Video Library asset IDs double as stable local filenames.
 // A surface marker opens its own record inside the station's collection.
 const jpl = 'NASA/JPL';
@@ -108,3 +109,8 @@ export const observations = {
       '고해상도 사진 네 장에 랠프 관측기의 색 정보를 더했습니다. 하트처럼 밝은 톰보 영역을 찾아보세요.', 'NASA/JHUAPL/Southwest Research Institute'),
   ],
 };
+
+// Keep new mission photos accessible even if WebGL is unavailable.
+observations.earth.push(fieldNotes.earth, fieldNotes.departure, fieldNotes.dot);
+observations.saturn.push(fieldNotes.saturn, fieldNotes.rings, fieldNotes.flyby);
+for (const id of ['mars','io','enceladus']) observations[id].push(fieldNotes[id]);

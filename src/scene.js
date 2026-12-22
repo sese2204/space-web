@@ -17,7 +17,7 @@ import { createCameraController } from './camera.js';
 const ORBIT_SPEED = 0.035;       // planet angular step = ORBIT_SPEED / sqrt(radius)
 const MOON_ORBIT_SPEED = 0.12;   // Luna circles the (moving) Earth noticeably faster
 
-export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSelectBody }) {
+export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSelectBody, onZoomOut }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -132,6 +132,23 @@ export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSe
   const camCtl = createCameraController(THREE, controls, resolveStation(start));
 
   let targetStation = start;
+  const earthIndex = 1 + BODIES.findIndex(b => b.id === 'earth');
+  function continueOut() {
+    if (targetStation === earthIndex && !camCtl.isFlying() &&
+        controls.getDistance() >= .999*controls.maxDistance) onZoomOut?.();
+  }
+  canvas.addEventListener('wheel', e => {
+    if (e.deltaY > 0 && !e.ctrlKey) continueOut();
+  }, { passive:true });
+  let previousSpan;
+  canvas.addEventListener('touchmove', e => {
+    const [a,b] = e.touches;
+    if (e.touches.length !== 2) return;
+    const span = Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+    if (span < previousSpan) continueOut();
+    previousSpan = span;
+  }, { passive:true });
+  canvas.addEventListener('touchend', () => { previousSpan = undefined; });
   const markers = createMarkers(THREE, labelHost, placed, onSelectPoi, onSelectBody);
 
   // --- click-to-fly: pick a body directly in the 3D view ---

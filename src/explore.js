@@ -1,3 +1,4 @@
+import { journal } from './journal.js';
 import { createArchive } from './archive.js';
 import { observations } from './observations.js';
 
@@ -36,12 +37,31 @@ const windows = {
 const photos = Object.fromEntries(Object.entries(observations).map(([id, records]) =>
   [id, records.filter(r => r.kind === 'photo')]));
 
+const weather = {
+  sun:['태양 홍염','태양 가장자리의 플라스마','GSFC_20171208_Archive_e001507'],
+  earth:['오로라의 밤','번개와 궤도 일출','iss040e124583'],
+  mars:['푸른 일몰','저무는 태양과 먼지폭풍','PIA19400'],
+  moon:['지구돋이','달 궤도에서 본 지구','as08-14-2383'],
+  jupiter:['대적점 비행','소용돌이와 번개','PIA00022'],
+  saturn:['북극의 육각형','제트류 상공','PIA21348'],
+  titan:['메테인 비','안개 속 호수','PIA06230'],
+  enceladus:['얼음 분수','남극의 분출 기둥','PIA11136'],
+  io:['화산 분출','빛나는 분연주','PIA02592'],
+  neptune:['폭풍 속으로','대흑점과 강풍','PIA01492'],
+};
+
 export function activitiesFor(id) {
   if (!id) return [
+    { type: 'hole', title: '블랙홀 접근', note: '중력 렌즈 · 시간 지연', cover: 'hole' },
+    { type: 'voyager', title: '보이저 1호', note: '1977–2012 · 실제 기록', cover: 'voyager' },
+    { type: 'compare', title: '우주 규모 비교', note: '지름 · 산 높이 · 한국', cover: 'compare' },
     { type: 'time', title: '시간 여행', note: '행성 궤도 · 일식과 월식', cover: 'PIA17172' },
     { title: '심우주 사진', note: '성운과 은하 · 4장', records: sky },
   ];
   const items = [];
+  if (id === 'earth') items.push({type:'scale', title:'우주 끝까지', note:'내 위치에서 줌아웃', cover: 'scale'});
+  if (id === 'earth') items.push({type:'eva',title:'우주 유영',note:'ISS 외부 · 자유 비행',cover: 'eva'});
+  if (id === 'saturn') items.push({type:'rings',title:'고리 사이 비행',note:'얼음 입자 · 3D',cover: 'rings'});
   const mars = id === 'mars';
   if (mars || id === 'moon') {
     const view = mars ? observations.mars.find(r => r.kind === 'panorama') : windows.moon[0];
@@ -57,12 +77,19 @@ export function activitiesFor(id) {
       );
     }
   }
+  if (weather[id]) {
+    const [title,note,cover] = weather[id];
+    items.push({type:'weather',site:id,title,note,cover});
+  }
+  if (['venus','mercury','mars'].includes(id)) {
+    items.push({type:'probe',site:id,title:'탐사선 내구 시험',note:'장비 선택 · 모의 실험',cover: 'probe'});
+  }
   if (windows[id]) items.push({
     title: id === 'earth' ? '우주정거장 창밖' : '달 착륙선 창밖',
     note: id === 'earth' ? 'ISS 큐폴라 · 3장' : '아폴로 11호 · 1장', records: windows[id],
   });
   const list = photos[id];
-  const album = { mars: '궤도선', moon: '아폴로 · 궤도선', earth: '우주에서 본 지구' };
+  const album = { mars: '궤도선 · 로버', moon: '아폴로 · 궤도선', earth: '우주에서 본 지구' };
   items.push({
     title: list.length === 1 ? list[0].title : '실제 촬영 사진',
     note: list.length === 1 ? list[0].mission + ' · 사진' : (album[id] || '촬영 기록') + ' · ' + list.length + '장',
@@ -77,7 +104,17 @@ export function createExplorer(root, onView) {
   const workspace = dialog.querySelector('.workspace');
   const container = root.querySelector('.activities');
   let controller, items;
-  async function launch(item, label) {
+  function refreshVisits() {
+    items?.forEach((item,i)=>{
+      const key = 'trip/'+root.querySelector('.station').dataset.body+'/'+item.type;
+      const visited = item.records ? item.records.some(r=>journal.has('photo/'+r.id)) : journal.has(key);
+      const button = container.children[i];
+      button.classList.toggle('seen',visited);
+      button.setAttribute('aria-label',item.title+' · '+item.note+(visited?' · 방문한 곳':''));
+    });
+  }
+  root.querySelector('.viewer').addEventListener('close',refreshVisits);
+  async function launch(item, label, start) {
     if (item.records) {
       archive.open(item.followUp ? [...item.records, item.followUp] : item.records);
       return;
@@ -93,9 +130,16 @@ export function createExplorer(root, onView) {
       if (item.type === 'surface') {
         const module = await import('./surface.js');
         if (!signal.aborted) await module.mount(workspace, signal, item.site, () => archive.open([item.view]));
+      } else if (item.type !== 'time') {
+        const module = await import('./voyage.js');
+        if (!signal.aborted) await module.mount(workspace, signal, item, list => archive.open(list), start);
       } else {
         const module = await import('./clock.js');
         if (!signal.aborted) module.mount(workspace, signal);
+      }
+      if (!signal.aborted) {
+        journal.mark('trip/'+root.querySelector('.station').dataset.body+'/'+item.type);
+        refreshVisits();
       }
     } catch (error) {
       if (signal.aborted) return;
@@ -121,16 +165,25 @@ export function createExplorer(root, onView) {
       button.innerHTML = '<img alt=""><span><strong></strong><small></small></span><i aria-hidden="true"></i>';
       const img = button.querySelector('img');
       img.src = './media/thumb/' + (item.cover || item.records[0].id) + '.webp';
-      if (item.site === 'mars') img.className = 'mars-relief';
+      if (item.site === 'mars' && item.type === 'surface') img.className = 'mars-relief';
       button.querySelector('strong').textContent = item.title;
       button.querySelector('small').textContent = item.note;
       button.onclick = () => launch(item, body.label);
       return button;
     }));
+    refreshVisits();
   }
   function showPoi(poi) {
     const item = items.find(a => a.records?.some(r => r.poi === poi.id));
     if (item) archive.open(item.records, item.records.findIndex(r => r.poi === poi.id));
   }
-  return { setStation, showPoi };
+  function zoomOut() {
+    const item = items.find(a => a.type === 'scale');
+    if (item && !root.querySelector('dialog[open]')) launch(item,'지구',.27);
+  }
+  function resume(type, start) {
+    const item = items.find(a=>a.type===type && !['surface','time'].includes(type));
+    if (item) launch(item,root.querySelector('h1').textContent,start);
+  }
+  return { setStation, showPoi, zoomOut, resume };
 }

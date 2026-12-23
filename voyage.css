@@ -52,3 +52,38 @@
   .station:has(.activity:nth-child(5)) .activities { margin-top:10px; gap:6px; }
   .nav-item, .nav-item.is-moon { padding-inline:8px; }
 }
+/* Opening shot: the interface waits until the camera reaches daylight. */
+#exo-root :is(.station,.station-nav,.actions,.hint-text,.scale-note,#exo-labels) { transition: opacity 1.1s ease; }
+#exo-root.arriving :is(.station,.station-nav,.actions,.hint-text,.scale-note,#exo-labels) { opacity: 0; }
+#exo-root.arriving:not(.focused)::after { opacity: 0; }
+#exo-root:not(.focused)::after { transition: opacity 1.1s ease; }
+.hint-text,.scale-note { font-variant-numeric: tabular-nums; }
+.birth-form,.birth-card { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%,-50%); }
+.birth-form { width: min(760px,92vw); text-align: center; text-shadow: 0 2px 24px #000c; }
+.birth-form[hidden],.birth-card[hidden] { display: none; }
+.birth-form h3 { font: 500 17px var(--sans); color: #d5e6ff; margin: 0; }
+.digits { display: flex; justify-content: center; align-items: baseline; gap: clamp(10px,2.6vw,30px); margin: 14px 0 30px; }
+.digits label { display: flex; align-items: baseline; gap: 5px; }
+.digits span { font: 500 clamp(14px,2vw,20px) var(--sans); color: #bcd3f0; }
+.voyage .digits input { width: 1.32em; height: auto; padding: 0; border: 0; border-bottom: 1px solid #ffffff4d; border-radius: 0; outline: 0; background: none;
+  color: #fff; font: 300 clamp(46px,10.5vw,104px)/1.12 var(--sans); letter-spacing: -.05em; text-align: center; font-variant-numeric: tabular-nums; caret-color: #ffd59a; transition: border-color .25s; }
+.voyage .digits .year input { width: 2.42em; }
+.digits input::placeholder { color: #ffffff2e; }
+.voyage .digits input:focus { border-color: #ffd59a; }
+.voyage .birth-form button { height: 50px; padding: 0 30px; border-radius: 99px; border: 1px solid #ffffff59; background: #ffffff14; color: #fff; font-size: 16px; font-weight: 600; transition: background .3s,color .3s; }
+.voyage .birth-form.ready button,.tools .primary,.birth-card .save { background: #fff; color: #071528; font-weight: 600; }
+.birth-form p { margin: 18px 0 0; font-size: 12px; line-height: 1.6; color: #b4c8e2; }
+.birth-form p.wrong { color: #ffc48f; }
+.birth-card { display: grid; gap: 12px; justify-items: center; top: 50%; }
+.birth-card img { display: block; height: min(70vh,112vw); max-width: 90vw; border-radius: 14px; box-shadow: 0 24px 100px #000,0 0 0 1px #ffffff30; animation: card-in .9s cubic-bezier(.2,.8,.2,1); }
+.birth-card div { display: flex; gap: 8px; }
+.birth-card button { background: #0d1624; }
+@keyframes card-in { from { opacity: 0; transform: translateY(30px) scale(.94); } }
+/* Entering by zooming out: the scene fades in over the globe being left. */
+.explore.seamless,.explore.seamless .workspace { background: transparent; }
+.explore.seamless header { background: #050810; }
+.explore.seamless::backdrop { background: transparent; }
+.explore.seamless :is(header,.voyage) { animation: arrive 1.1s ease both; }
+@keyframes arrive { from { opacity: 0; } }
+@media (prefers-reduced-motion:reduce) { .explore.seamless :is(header,.voyage),.birth-card img { animation: none; } }
+.voyage:has(.birth-card:not([hidden])) .instrument { visibility: hidden; }

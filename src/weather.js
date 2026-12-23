@@ -109,6 +109,33 @@ function plume(ice) {
     ${ice ? '' : 'col+=vec3(.85,.32,.06)*exp(-length(vec2(p.x,h))*26.);'}
   `;
 }
+// Voyager 1's own mosaic, set in motion. Two copies are carried along an
+// invented flow and cross-faded so the distortion never accumulates.
+const redSpot = `
+  float aspect=screen.x/screen.y;
+  float wide=min(940.,1590./max(aspect,1.))*(1.-.42*progress);
+  vec2 focus=mix(vec2(1080.,800.),vec2(1010.,690.),progress);
+  vec2 q=focus+vec2(p.x,-p.y)*wide;
+  q=clamp(q,vec2(262.,322.),vec2(1890.,1285.));
+  vec2 e=(q-vec2(1010.,690.))/vec2(440.,232.);
+  float r=length(e);
+  float spin=exp(-pow(max(0.,r-.45),2.)*2.6)*smoothstep(0.,.45,r);
+  // Screen-down pixels: anticlockwise rotation, with jets to either side.
+  vec2 flow=vec2(e.y*440.,-e.x*232.)*spin*.34;
+  flow.x+=sign(e.y)*52.*smoothstep(1.,2.1,abs(e.y))*(1.-spin);
+  q+=9.*spin*(vec2(noise(q*.011+t*.17),noise(q*.011+9.-t*.15))-.5);
+  float a=fract(t*.105), b=fract(t*.105+.5);
+  vec2 full=vec2(2200.,1597.);
+  vec2 lo=vec2(262.,322.), hi=vec2(1890.,1285.);
+  vec2 qa=clamp(q-flow*(a-.5),lo,hi)/full, qb=clamp(q-flow*(b-.5),lo,hi)/full;
+  vec3 ca=texture2D(photo,vec2(qa.x,1.-qa.y)).rgb, cb=texture2D(photo,vec2(qb.x,1.-qb.y)).rgb;
+  col=mix(ca,cb,abs(2.*a-1.));
+  float l=dot(col,vec3(.3,.59,.11));
+  col=mix(vec3(l),col,.86);
+  col=mix(col,col*vec3(1.1,.83,.72),1.-smoothstep(.62,1.08,r));
+  col=pow(max(col,0.),vec3(1.35))*1.12;
+  col*=.9+.2*noise(q*.004-t*.05);
+`;
 function storm(id) {
   const hex = id === 'saturn',
     blue = id === 'neptune';
@@ -156,19 +183,22 @@ export function build({ scene, camera, canvas, state, info, item, light }) {
       },
     };
   }
-  const effect = scenes[id] || (['enceladus', 'io'].includes(id) ? plume(id === 'enceladus') : storm(id));
+  const effect = (id === 'jupiter' && redSpot) ||
+    scenes[id] || (['enceladus', 'io'].includes(id) ? plume(id === 'enceladus') : storm(id));
   const uniforms = {
     t: { value: 0 },
     progress: { value: 0 },
     screen: { value: new T.Vector2() },
     pan: { value: new T.Vector2() },
   };
+  if (id === 'jupiter') uniforms.photo = { value: new T.TextureLoader().load('./media/PIA00022.webp') };
   const plane = new T.Mesh(
     new T.PlaneGeometry(2, 2),
     new T.ShaderMaterial({
       uniforms,
       vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
       fragmentShader:
+        (id === 'jupiter' ? 'uniform sampler2D photo;' : '') +
         common +
         `
       void main(){
@@ -189,7 +219,8 @@ export function build({ scene, camera, canvas, state, info, item, light }) {
       uniforms.pan.value.set(clamp(state.yaw * 0.16, -0.28, 0.28), clamp(-state.pitch * 0.15, -0.21, 0.21));
       uniforms.progress.value = p;
       uniforms.t.value = p * 26;
-      info('자연 현상 · 연출', item.title, item.note + ' · 드래그로 시점 이동', Math.round(p * 100) + '%');
+      info(
+        id === 'jupiter' ? '보이저 1호 사진 · 흐름은 연출' : '자연 현상 · 연출', item.title, item.note + ' · 드래그로 시점 이동', Math.round(p * 100) + '%');
     },
   };
 }

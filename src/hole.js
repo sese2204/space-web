@@ -5,7 +5,7 @@ import { clamp, smooth } from './voyage.js';
 // Intersect both near and far crossings of a thin, tilted luminous disk.
 const fragmentShader = `
 uniform vec2 screen;
-uniform float time, radius, tilt, spin, fall, turn;
+uniform float time, radius, tilt, spin, fall, turn, alpha;
 float hash(vec2 p) {
   vec3 q=fract(p.xyx*.1031);
   q+=dot(q,q.yzx+33.33);
@@ -69,12 +69,11 @@ void main(){
   }
   float d=abs(b-2.598);
   if((u<.66667 && v>0.) || (u>=.66667 && v<0.)) color+=trans*vec3(1.,.68,.39)*(.55*exp(-d*130.)+.09*exp(-d*7.));
-  gl_FragColor=vec4(pow(1.-exp(-color),vec3(.69)),1.);
+  gl_FragColor=vec4(pow(1.-exp(-color),vec3(.69)),alpha);
 }`;
 
-export function build({ scene, canvas, state, info, tool, seek }) {
-  let outside = false,
-    turn = 0;
+/** Full-screen ray-traced black hole, shared with the zoom journey. */
+export function holeLayer() {
   const uniforms = {
     fall: { value: 0 },
     turn: { value: 0 },
@@ -83,14 +82,26 @@ export function build({ scene, canvas, state, info, tool, seek }) {
     radius: { value: 10 },
     tilt: { value: 0 },
     spin: { value: 0 },
+    alpha: { value: 1 },
   };
   const material = new T.ShaderMaterial({
     uniforms,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
     fragmentShader,
     vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
   });
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2), material);
   quad.frustumCulled = false;
+  quad.renderOrder = 10;
+  return { quad, uniforms };
+}
+
+export function build({ scene, canvas, state, info, tool, seek }) {
+  let outside = false,
+    turn = 0;
+  const { quad, uniforms } = holeLayer();
   scene.add(quad);
   function faceHole() {
     outside = false;

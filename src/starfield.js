@@ -26,14 +26,17 @@ function starMaterial(THREE) {
     fragmentShader:
       'varying vec3 vColor; void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d);' +
       ' if(r>0.5) discard; float a=smoothstep(0.5,0.08,r); gl_FragColor=vec4(vColor,a); }',
-    transparent: true,
+    // Kept in the opaque pass so the sky can be drawn before distant planets.
     depthWrite: false,
+    depthTest: false,
     blending: THREE.AdditiveBlending,
   });
 }
 
 export function createStarfield(THREE, loader, sRGB) {
   const group = new THREE.Group();
+  // The catalogue is equatorial while the planets travel on the ecliptic.
+  group.rotation.x = -23.44 * Math.PI / 180;
 
   // Galaxy panorama as an inside-out sphere, dimmed so planets stay dominant.
   const galaxy = new THREE.Mesh(
@@ -43,8 +46,10 @@ export function createStarfield(THREE, loader, sRGB) {
       color: 0x6a7180,
       side: THREE.BackSide,
       depthWrite: false,
+      depthTest: false,
     })
   );
+  galaxy.renderOrder = -2;
   group.add(galaxy);
 
   // Real stars (async — the sky shows the galaxy until the catalogue lands).
@@ -69,6 +74,7 @@ export function createStarfield(THREE, loader, sRGB) {
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.setAttribute('size', new THREE.BufferAttribute(size, 1));
       stars = new THREE.Points(geo, starMaterial(THREE));
+      stars.renderOrder = -1;
       group.add(stars);
     })
     .catch((err) => console.error('[exoscape] star catalogue failed to load:', err));

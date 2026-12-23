@@ -3,6 +3,7 @@ import { globe, particles, stars, smooth, clamp, random } from './voyage.js';
 
 import { horizontal, localTime } from './horizon.js';
 import { STARS_URL } from './config.js';
+import { holeLayer } from './hole.js';
 
 const levels = [
   ['서울', '지구 위의 출발점', '도시'],
@@ -16,6 +17,9 @@ const levels = [
   ['라니아케아', '수많은 은하가 흐르는 거대한 초은하단입니다.', '약 5억 광년'],
   ['우주 거미줄', '은하들이 모인 긴 실 사이로 거대한 빈 공간이 드러납니다.', '수십억 광년'],
   ['관측 가능한 우주', '당신이 살아가는 모든 순간이 저 작은 점 안에 있습니다.', '지름 약 930억 광년'],
+  ['다시, 우리은하', '이번에는 안으로 들어갑니다. 별이 가장 빽빽한 은하 중심을 향합니다.', '중심까지 약 2만 7천 광년'],
+  ['은하 중심', '별들이 보이지 않는 무언가를 빠르게 돌고 있습니다.', '수 광년'],
+  ['궁수자리 A*', '태양 약 430만 배의 질량이 빛을 휘게 합니다. 원반의 모습은 연출입니다.', '지평선 지름 약 2,500만 km'],
 ];
 
 function cloud(index) {
@@ -75,7 +79,7 @@ function orbit(radius) {
   return ring;
 }
 
-export function build({ scene, camera, info, state, tool, seek, root, signal }) {
+export function build({ scene, camera, canvas, info, state, tool, seek, root, signal }) {
   const layers = levels.map(() => new T.Group());
   const earth = globe(1, 'earth'),
     pin = new T.Mesh(new T.SphereGeometry(0.004), new T.MeshBasicMaterial({ color: 0x80ebff }));
@@ -123,6 +127,24 @@ export function build({ scene, camera, info, state, tool, seek, root, signal }) 
   layers[9].add(cloud(9));
   const home = new T.Mesh(new T.SphereGeometry(0.013), new T.MeshBasicMaterial({ color: 0xabe8ff }));
   layers[10].add(home);
+  // The same galaxy again, this time flown into from the universe.
+  const inner = spiral(6);
+  layers[11].add(inner);
+  const core = particles(
+    5200,
+    (r) => {
+      const a = r() * 6.283,
+        y = r() * 2 - 1,
+        d = 0.004 + r() ** 2.6 * 0.5,
+        s = Math.sqrt(1 - y * y);
+      return [d * Math.cos(a) * s, d * y * 0.7, d * Math.sin(a) * s, r() < 0.4 ? 0xffe0b4 : 0xffb877];
+    },
+    0.014,
+  );
+  layers[11].add(core);
+  const hole = holeLayer();
+  hole.quad.visible = false;
+  scene.add(hole.quad);
   const city = document.createElement('select');
   city.ariaLabel = '출발 위치';
   const locations = [
@@ -209,7 +231,11 @@ export function build({ scene, camera, info, state, tool, seek, root, signal }) 
     if (state.p === 1) returnHome();
   };
   return {
-    duration: 46,
+    duration: 64,
+    wheel: 4600,
+    get heavy() {
+      return hole.quad.visible;
+    },
     get swipe() {
       return !active;
     },
@@ -218,7 +244,7 @@ export function build({ scene, camera, info, state, tool, seek, root, signal }) 
     },
     end: '처음부터',
     update(p, time) {
-      const x = p * 10,
+      const x = p * (levels.length - 1),
         idx = Math.round(x),
         [name, lat, lon] = locations[city.value];
       local.visible = active;
@@ -228,6 +254,7 @@ export function build({ scene, camera, info, state, tool, seek, root, signal }) 
         earth.visible = pin.visible = false;
         back.hidden = true;
         layers.forEach((g) => (g.visible = false));
+        hole.quad.visible = false;
         const date = new Date(),
           view = city.value + '-' + Math.floor(+date / 60000);
         if (lastView !== view) {
@@ -283,15 +310,25 @@ export function build({ scene, camera, info, state, tool, seek, root, signal }) 
       pin.visible = x < 2.6;
       sky.rotation.y = state.yaw + time * 0.002;
       root.querySelector('canvas').style.cursor = p === 1 ? 'pointer' : '';
-      sky.material.opacity = 0.75 * (1 - smooth(x, 8.5, 10));
-      for (let i = 3; i <= 10; i++) {
+      sky.material.opacity = 0.75 * (1 - smooth(x, 8.5, 10)) + 0.5 * smooth(x, 10.6, 11.4);
+      hole.quad.visible = x > 11.9;
+      if (hole.quad.visible) {
+        const near = smooth(x, 11.9, 13);
+        hole.uniforms.alpha.value = smooth(x, 11.9, 12.4);
+        hole.uniforms.radius.value = 90 * (8.6 / 90) ** near;
+        hole.uniforms.time.value = time;
+        hole.uniforms.spin.value = state.yaw;
+        hole.uniforms.tilt.value = clamp(0.46 - 0.32 * near + state.pitch, 0.018, 1.54);
+        hole.uniforms.screen.value.set(canvas.width, canvas.height);
+      }
+      for (let i = 3; i <= 10; i++) { // the inward leg is handled below
         const layer = layers[i],
           d = x - i;
         layer.visible = Math.abs(d) < 1.15;
         if (!layer.visible) continue;
         const opacity =
           i === 10
-            ? smooth(x, 9.33, 9.94)
+            ? smooth(x, 9.33, 9.94) * (1 - smooth(x, 10.05, 10.5))
             : i <= 5
               ? smooth(d, -0.66, -0.24) * (1 - smooth(d, 0.25, 0.68))
               : 1 - smooth(Math.abs(d), 0.27, 1.1);
@@ -301,7 +338,21 @@ export function build({ scene, camera, info, state, tool, seek, root, signal }) 
         for (const o of layer.children) {
           o.material.transparent = true;
           o.material.opacity = opacity;
-          if (o.isPoints) o.material.size = 0.014 * clamp(zoom, 0.45, 2);
+          if (o.isPoints) o.material.size = 0.019 * clamp(zoom, 0.45, 2);
+        }
+      }
+      // Falling inwards: the galaxy swells past the camera until only its
+      // crowded centre is left.
+      const dive = layers[11];
+      dive.visible = x > 10.05 && x < 12.45;
+      if (dive.visible) {
+        const zoom = Math.exp((x - 11) * 3.3),
+          show = smooth(x, 10.05, 10.6) * (1 - smooth(x, 12, 12.45));
+        dive.scale.setScalar(fit * zoom);
+        dive.rotation.set(0.8, state.yaw + time * 0.013, -0.14);
+        for (const o of dive.children) {
+          o.material.opacity = show;
+          o.material.size = 0.019 * clamp(zoom, 0.45, 2.4);
         }
       }
     },

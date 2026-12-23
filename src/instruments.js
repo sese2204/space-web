@@ -29,12 +29,12 @@ function sound(type) {
   }
   return {
     stop: () => audio.close(),
-    update({ yaw, p }, paused) {
+    update({ yaw, p, hush = 0 }, paused) {
       const t = audio.currentTime;
       const value = breathing
         ? 0.03 + 0.34 * Math.abs(Math.sin(t * 1.12)) ** 3
         : 0.03 * (1 + 0.24 * Math.sin(t * 0.45));
-      volume.gain.setTargetAtTime(paused ? 0 : value * (type === 'scale' ? 1 - p : 1), t, 0.12);
+      volume.gain.setTargetAtTime(paused ? 0 : value * (1 - hush), t, 0.12);
       pan.pan.setTargetAtTime(0.72 * Math.sin(yaw + t * 0.21), t, 0.1);
     },
   };

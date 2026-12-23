@@ -1,23 +1,26 @@
 // Builds and drives the 3D scene from the declarative body list, then exposes a
-// small imperative API (flyTo / setPaused / setOrbit) for the HUD.
+// small imperative API (flyTo / setPaused) for the HUD.
 //
-// Layout note: bodies sit in an artistic line by default (easy to browse and
-// fly between). The optional ORBIT mode revolves the planets around the sun; a
-// single shared offset drives every orbit, so toggling it off eases everything
-// back to the exact starting line.
+// Layout note: every planet hangs from an arm pivoting at the sun, turned to its
+// heliocentric longitude for the current date. Anything defined relative to the
+// arm (camera offsets, lighting, first-approach framing) is unaffected by the
+// date. The overview blends the same arms into a readable, compressed map.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { SUN_DIR, SUN_DISTANCE } from './config.js';
+import { SUN_POSITION, SYSTEM_MAP } from './config.js';
 import { OVERVIEW, BODIES } from './bodies.js';
 import { buildSun, buildBody } from './builders.js';
 import { createStarfield } from './starfield.js';
 import { createMarkers } from './markers.js';
 import { createCameraController } from './camera.js';
+import { createStreaks } from './streaks.js';
+import { createTextureQueue } from './textures.js';
+import { longitude, orbitTrail } from './orbits.js';
 
-const ORBIT_SPEED = 0.035;       // planet angular step = ORBIT_SPEED / sqrt(radius)
-const MOON_ORBIT_SPEED = 0.12;   // Luna circles the (moving) Earth noticeably faster
+const DAY = 86400000;
+const UP = new THREE.Vector3(0, 1, 0);
 
-export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSelectBody, onZoomOut }) {
+export function createScene(canvas, labelHost, { frame, start, intro, onSelectPoi, onSelectBody, onZoomOut, onDate, onArrive }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -25,37 +28,31 @@ export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSe
   renderer.toneMappingExposure = 1.18;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 4000);
+  const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 9000);
 
-  const sunDir = new THREE.Vector3(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]).normalize();
-  const sunPos = sunDir.clone().multiplyScalar(SUN_DISTANCE);
-  const sunLight = new THREE.DirectionalLight(0xfff4e6, 3.0);
+  const sunPos = new THREE.Vector3(...SUN_POSITION);
+  // No distance falloff: outer planets stay legible, but each is lit from the
+  // actual direction of the sun.
+  const sunLight = new THREE.PointLight(0xfff4e6, 3.0, 0, 0);
   sunLight.position.copy(sunPos);
   scene.add(sunLight);
   scene.add(new THREE.AmbientLight(0x14233f, 0.16));
 
-  const loader = new THREE.TextureLoader();
-  loader.setCrossOrigin('anonymous');
+  const textures = createTextureQueue(THREE);
   const sRGB = (t) => { t.colorSpace = THREE.SRGBColorSpace; return t; };
 
+  let camCtl = null;
   const groupsById = {};
   const spinners = [];
   const placed = [];
   const pickables = []; // body meshes tagged with navIndex for click-to-fly
-  let earthClouds = null;
-  let earthGroup = null;
+  const arms = {};      // planet id -> pivot at the sun
+  const planets = [];   // { id, arm, group, parked, trail, sun }
+  const satellites = []; // hidden in the compressed overview
+  let earthClouds = null, moon = null, sunTime;
 
-  // Station definitions by nav index (0 = overview). Body stations carry a group
-  // + offset so the camera target resolves live, even while orbiting.
+  // Station definitions by nav index (0 = overview). Body stations resolve live.
   const stationDefs = new Array(1 + BODIES.length);
-  stationDefs[0] = { static: {
-    pos: new THREE.Vector3(...OVERVIEW.camera.pos),
-    look: new THREE.Vector3(...OVERVIEW.camera.look),
-    min: OVERVIEW.camera.min, max: OVERVIEW.camera.max,
-  } };
-
-  const orbiters = [];     // sun-centred (planets + Earth)
-  let moonOrbiter = null;  // earth-centred
 
   BODIES.forEach((body, i) => {
     const navIndex = i + 1;
@@ -64,72 +61,130 @@ export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSe
     let group, mesh;
 
     if (r.kind === 'sun') {
-      const built = buildSun(THREE, loader, sRGB, r.radius);
-      group = built.group; mesh = built.mesh;
+      const built = buildSun(THREE, r.radius);
+      group = built.group; mesh = built.mesh; sunTime = built.time;
       group.position.copy(sunPos);
       scene.add(group);
-      stationDefs[navIndex] = { static: {
-        pos: sunPos.clone().multiplyScalar(body.camera.factor), look: sunPos.clone(),
-        min: body.camera.min, max: body.camera.max,
-      } };
+      const pos = sunPos.clone().multiplyScalar(body.camera.factor);
+      pos.y += 26;
+      stationDefs[navIndex] = { fixed: { pos, look: sunPos.clone(), min: body.camera.min, max: body.camera.max } };
     } else {
-      const built = buildBody(THREE, loader, sRGB, body, sunDir);
+      const home = r.parent || (body.id === 'moon' ? 'earth' : body.id);
+      const sun = arms[home]?.userData.sun || new THREE.Vector3(-1, 0, 0);
+      const built = buildBody(THREE, textures.group(body.id), sRGB, body, sun);
       group = built.group; mesh = built.mesh;
-      group.position.set(r.position[0], r.position[1], r.position[2]);
-      if (r.parent && groupsById[r.parent]) groupsById[r.parent].add(group);
-      else scene.add(group);
+      group.position.fromArray(r.position);
       if (built.clouds) earthClouds = built.clouds;
-      if (body.id === 'earth') earthGroup = group;
-      stationDefs[navIndex] = { group, offset: new THREE.Vector3(...body.camera.offset), min: body.camera.min, max: body.camera.max };
-
-      // Top-level bodies orbit; children (gas-giant moons) ride their parent.
-      if (!r.parent) {
-        if (body.id === 'moon') {
-          const mr = Math.hypot(group.position.x, group.position.z); // Earth starts at origin
-          moonOrbiter = { group, radius: mr, angle0: Math.atan2(group.position.z, group.position.x), speed: MOON_ORBIT_SPEED / Math.sqrt(mr) };
-        } else {
-          const dx = group.position.x - sunPos.x, dz = group.position.z - sunPos.z;
-          const radius = Math.hypot(dx, dz);
-          orbiters.push({ group, radius, angle0: Math.atan2(dz, dx), speed: ORBIT_SPEED / Math.sqrt(radius) });
+      let arm = arms[home];
+      if (r.parent) {
+        groupsById[r.parent].add(group);
+        satellites.push(group);
+      } else {
+        group.position.sub(sunPos);
+        if (body.id === 'moon') moon = { group, parked: group.position.clone() };
+        else {
+          arm = arms[body.id] = new THREE.Group();
+          arm.position.copy(sunPos);
+          arm.userData.sun = sun;
+          const trail = orbitTrail(THREE);
+          arm.add(trail);
+          scene.add(arm);
+          planets.push({ id: body.id, presence: 1, arm, group, trail, sun, parked: group.position.clone(), radius: r.radius });
         }
+        arm.add(group);
       }
+      // Stand on the sunward side, showing a gibbous rather than a half disk.
+      const offset = new THREE.Vector3(...body.camera.offset);
+      if (offset.x >= 0) offset.applyAxisAngle(UP, -0.5);
+      // Night side, slightly above and in front: see camera.js.
+      const approach = new THREE.Vector3(5, 1.6, 4.2).multiplyScalar(r.radius);
+      stationDefs[navIndex] = { group, arm, offset, approach, min: body.camera.min, max: body.camera.max };
     }
     // Frame the Amazon, Apollo 11 and Jezero on the first approach.
     if (r.longitudeOffset) group.rotation.y = THREE.MathUtils.degToRad(r.longitudeOffset);
     groupsById[body.id] = group;
 
-    // Meshes only (skips the sun's glow sprites); moons attach to their parent
-    // group later in the loop, so each traverse tags just this body's meshes.
+    // Meshes only; moons attach to their parent group later in the loop, so
+    // each traverse tags just this body's meshes.
     group.traverse((obj) => {
-      if (obj.isMesh) { obj.userData.navIndex = navIndex; pickables.push(obj); }
+      if (obj.isMesh && !obj.userData.decor) { obj.userData.navIndex = navIndex; pickables.push(obj); }
     });
 
     const spinTarget = r.kind === 'sun' ? group : (body.pois ? group : (mesh || group));
     if (r.spin) spinners.push({ obj: spinTarget, spin: r.spin });
-    // Enlarge the tiny planets in the system map only. Parent scaling carries
-    // their satellites with them. The normal scale returns before arrival.
-    const mapScale = r.parent || r.kind === 'sun' ? 1 : THREE.MathUtils.clamp(30 / r.radius, 1.55, 4);
-    placed.push({ body, group, mapScale });
+    placed.push({ body, group });
   });
 
+  // --- date and overview layout ---
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let date = Date.now(), shownDay;
+  let map = start === 0 ? 1 : 0, mapFrom = map; // 0 = parked at a body, 1 = overview
+  let enlarge = 1;
+  let home = null; // planet whose neighbourhood we are in; null in the overview
+  const spot = new THREE.Vector3();
+  function layout() {
+    for (const p of planets) {
+      const [orbit, size] = SYSTEM_MAP[p.id];
+      p.arm.rotation.y = longitude(p.id, date);
+      p.group.position.lerpVectors(p.parked, spot.set(orbit, 0, 0), map);
+      // Real conjunctions would park oversized neighbours behind the subject, so
+      // the others recede unless the whole system is in view.
+      const presence = !home || p.id === home ? 1 : 0;
+      p.presence = THREE.MathUtils.lerp(p.from ?? presence, presence, camCtl?.progress() ?? 1);
+      p.group.visible = p.presence > 0.01;
+      p.group.scale.setScalar(Math.max(0.001, p.presence) * THREE.MathUtils.lerp(1, size * enlarge / p.radius, map));
+      p.trail.visible = map > 0.02;
+      p.trail.material.opacity = map * 0.8;
+      p.trail.scale.setScalar(THREE.MathUtils.lerp(p.parked.x, orbit, map));
+      p.sun.copy(p.group.position).negate().normalize().applyAxisAngle(UP, p.arm.rotation.y);
+    }
+    const [orbit, size] = SYSTEM_MAP.earth;
+    moon.group.position.lerpVectors(moon.parked, spot.set(orbit + size * enlarge * 1.6, 4, -14), map);
+    const earth = planets.find((p) => p.id === 'earth').presence;
+    moon.group.visible = earth > 0.01;
+    moon.group.scale.setScalar(Math.max(0.001, earth) * THREE.MathUtils.lerp(1, 2.4 * enlarge, map));
+    for (const group of satellites) group.visible = map < 0.45;
+  }
+
+  // Widest the compressed map may get before the vertical extent would clip.
+  const fitRatio = () => {
+    const { width, height } = frame.getBoundingClientRect();
+    return height > width ? 1.13 : THREE.MathUtils.clamp(height / width, 0.62, 1);
+  };
   function resolveStation(i) {
     const d = stationDefs[i];
     if (i === 0) {
-      const { width, height } = frame.getBoundingClientRect();
-      const look = d.static.look.clone();
-      const pos = d.static.pos.clone().sub(look).multiplyScalar(Math.min(1, height / width)).add(look);
-      return { ...d.static, pos, look };
+      const { elevation, distance, min, max } = OVERVIEW.camera;
+      const a = THREE.MathUtils.degToRad(elevation);
+      const pos = new THREE.Vector3(0, Math.sin(a), Math.cos(a)).multiplyScalar(distance * fitRatio()).add(sunPos);
+      // Aim nearer than the sun: perspective makes the close half look larger.
+      const look = sunPos.clone().add(new THREE.Vector3(0, 0, 95));
+      return { pos, look, min, max };
     }
-    if (d.static) return { pos: d.static.pos.clone(), look: d.static.look.clone(), min: d.static.min, max: d.static.max };
+    if (d.fixed) return d.fixed;
     const look = d.group.getWorldPosition(new THREE.Vector3());
-    return { pos: look.clone().add(d.offset), look, min: d.min, max: d.max };
+    const pos = d.offset.clone().applyAxisAngle(UP, d.arm.rotation.y).add(look);
+    return { pos, look, min: d.min, max: d.max };
   }
+  const approachTo = (i) => {
+    const d = stationDefs[i];
+    return d?.approach?.clone().applyAxisAngle(UP, d.arm.rotation.y);
+  };
+  const homeOf = (i) => {
+    if (!i) return null;
+    const { id, render } = BODIES[i - 1];
+    return id === 'moon' ? 'earth' : render.parent || id;
+  };
+  home = homeOf(start);
+  layout();
 
-  const sky = createStarfield(THREE, loader, sRGB);
+  const sky = createStarfield(THREE, textures.group('sky'), sRGB);
   scene.add(sky.group);
+  const streaks = createStreaks(THREE);
+  scene.add(streaks.object);
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  const camCtl = createCameraController(THREE, controls, resolveStation(start));
+  camCtl = createCameraController(THREE, controls, resolveStation(start));
 
   let targetStation = start;
   const earthIndex = 1 + BODIES.findIndex(b => b.id === 'earth');
@@ -161,7 +216,11 @@ export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSe
     pointerNdc.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(pointerNdc, camera);
     const hits = raycaster.intersectObjects(pickables, false);
-    if (hits.length) return hits[0].object.userData.navIndex;
+    const hit = hits.find(({ object }) => {
+      const { group } = placed[object.userData.navIndex - 1];
+      return group.visible && group.parent.visible;
+    });
+    if (hit) return hit.object.userData.navIndex;
     if (targetStation !== 0 || camCtl.isFlying()) return null;
     // Snap near misses to the closest projected centre for touch input.
     let best = null, distance = 20;
@@ -190,73 +249,63 @@ export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSe
     canvas.style.cursor = pickBody(e.clientX, e.clientY) != null ? 'pointer' : '';
   });
 
-  // --- orbit + camera follow ---
-  let orbiting = false;
-  let orbitOffset = 0;
-  let followGroup = null;
-  const followPrev = new THREE.Vector3();
-  const tmpV = new THREE.Vector3();
-
-  function setFollow(navIndex) {
-    const d = stationDefs[navIndex];
-    followGroup = d && d.group ? d.group : null;
-    if (followGroup) followGroup.getWorldPosition(followPrev);
-  }
-
-  function updateOrbits() {
-    if (!orbiting && orbitOffset === 0) return; // fully lined up — nothing to do
-    if (orbiting) orbitOffset += 1;
-    else { orbitOffset *= 0.94; if (orbitOffset < 0.0008) orbitOffset = 0; }
-    for (let k = 0; k < orbiters.length; k++) {
-      const o = orbiters[k];
-      const a = o.angle0 + orbitOffset * o.speed;
-      o.group.position.x = sunPos.x + o.radius * Math.cos(a);
-      o.group.position.z = sunPos.z + o.radius * Math.sin(a);
-    }
-    if (moonOrbiter && earthGroup) {
-      const a = moonOrbiter.angle0 + orbitOffset * moonOrbiter.speed;
-      moonOrbiter.group.position.x = earthGroup.position.x + moonOrbiter.radius * Math.cos(a);
-      moonOrbiter.group.position.z = earthGroup.position.z + moonOrbiter.radius * Math.sin(a);
-    }
-  }
-
-  // Keep the camera glued to the parked body as it drifts through space.
-  function followActive() {
-    if (!followGroup) return;
-    const cur = followGroup.getWorldPosition(tmpV);
-    const dx = cur.x - followPrev.x, dy = cur.y - followPrev.y, dz = cur.z - followPrev.z;
-    if (dx || dy || dz) {
-      camera.position.set(camera.position.x + dx, camera.position.y + dy, camera.position.z + dz);
-      controls.target.set(controls.target.x + dx, controls.target.y + dy, controls.target.z + dz);
-      followPrev.copy(cur);
-    }
-  }
-
   const tmp = new THREE.Vector2();
   let raf = 0;
   let last = 0, paused = false;
-  let overviewRatio;
+  let overviewRatio, baseTan = 0;
   function frameCamera() {
     // The canvas is full bleed. Point the optical axis into the clear space
     // between navigation and actions, keeping pointer/ray coordinates intact.
     const w = window.innerWidth, h = window.innerHeight;
     const rect = frame.getBoundingClientRect();
     const extent = Math.max(1, Math.min(rect.width, rect.height));
-    const ratio = extent / rect.width;
-    if (targetStation === 0 && overviewRatio && ratio !== overviewRatio) {
-      if (camCtl.isFlying()) camCtl.flyTo(resolveStation(0));
-      else camera.position.sub(controls.target).multiplyScalar(ratio / overviewRatio).add(controls.target);
-    }
+    const ratio = fitRatio();
+    // Planets keep a tappable size on narrow screens.
+    enlarge = THREE.MathUtils.clamp(760 / rect.width, 1, 1.6);
+    if (targetStation === 0 && overviewRatio && ratio !== overviewRatio && !camCtl.isFlying())
+      camera.position.sub(controls.target).multiplyScalar(ratio / overviewRatio).add(controls.target);
     overviewRatio = ratio;
-    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(21)) * h / extent));
+    if (map) layout();
+    baseTan = Math.tan(THREE.MathUtils.degToRad(21)) * h / extent;
     camera.setViewOffset(w, h, (w - rect.width) / 2 - rect.left, (h - rect.height) / 2 - rect.top, w, h);
+  }
+  function lens(warp) {
+    // Widen the view at speed, and trade near-plane reach for depth precision
+    // when the whole system is in frame.
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(baseTan * (1 + 0.5 * warp)));
+    camera.near = THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.003, 0.1, 5);
+    camera.updateProjectionMatrix();
   }
   const resize = new ResizeObserver(frameCamera);
   resize.observe(frame);
   frameCamera();
-  setFollow(start);
+
+  function travel(navIndex, options) {
+    targetStation = navIndex;
+    mapFrom = map;
+    for (const p of planets) p.from = p.presence;
+    home = homeOf(navIndex);
+    camCtl.flyTo(() => resolveStation(navIndex), { approach: approachTo(navIndex), ...options });
+  }
+  let wasFlying = false;
+  function advance(frames) {
+    const target = targetStation === 0 ? 1 : 0;
+    if (map !== target || camCtl.isFlying() || wasFlying) {
+      map = camCtl.isFlying() ? THREE.MathUtils.lerp(mapFrom, target, camCtl.progress()) : target;
+      layout();
+    } else if (map === 1 && !still && !camCtl.isFlying()) {
+      date += frames / 60 * DAY; // one day per second
+      layout();
+    }
+    const day = targetStation === 0 ? Math.floor(date / DAY) : null;
+    if (day !== shownDay) { shownDay = day; onDate?.(day === null ? null : date); }
+    const flying = camCtl.isFlying();
+    if (wasFlying && !flying) onArrive?.();
+    wasFlying = flying;
+  }
+
   const tick = (now = performance.now()) => {
-    const frames = last ? Math.min((now - last) * 0.06, 3) : 1;
+    const frames = last ? Math.min((now - last) * 0.06, 6) : 1;
     last = now;
     raf = requestAnimationFrame(tick);
     const w = window.innerWidth, h = window.innerHeight;
@@ -267,30 +316,48 @@ export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSe
         frameCamera();
       }
     }
-    updateOrbits();
     camCtl.update(frames);
-    followActive();
-    if (!targetStation) {
-      const overview = THREE.MathUtils.smoothstep(camera.position.distanceTo(controls.target), 270, 620);
-      for (const { group, mapScale } of placed) group.scale.setScalar(1 + (mapScale - 1)*overview);
-    }
+    advance(frames);
     for (let i = 0; i < spinners.length; i++) spinners[i].obj.rotation.y += spinners[i].spin * frames;
     if (earthClouds) earthClouds.rotation.y += 0.00022 * frames;
+    sunTime.value += frames / 60;
+    const warp = camCtl.warp();
+    lens(warp);
     sky.update(camera);
+    streaks.update(camera, camCtl.heading, warp, frames);
     camera.updateMatrixWorld();
     markers.update(camera, targetStation, camCtl.isFlying(), w, h);
     renderer.render(scene, camera);
   };
+
+  // Load what is on screen first; the remaining planets follow in turn.
+  const startId = BODIES[start - 1]?.id;
+  const first = start ? Promise.all([textures.start(startId), textures.start('sky')]) : textures.startAll();
+  first.then(() => textures.trickle());
+
+  // Opening shot: hold on the night side, then cross into daylight.
+  let opening = !!intro && start !== 0 && !still;
+  if (opening) {
+    const S = resolveStation(start);
+    const R = BODIES[start - 1].render.radius;
+    camera.position.set(9.5, 2.2, 4).multiplyScalar(R).applyAxisAngle(UP, stationDefs[start].arm.rotation.y).add(S.look);
+    controls.maxDistance = 9000;
+    controls.enabled = false;
+    const begin = () => {
+      if (!opening) return;
+      opening = false;
+      travel(start, { seconds: 4.6 });
+    };
+    Promise.race([first, new Promise((done) => setTimeout(done, 2600))]).then(() => setTimeout(begin, 350));
+  } else onArrive?.();
   tick();
 
   return {
     flyTo(navIndex) {
-      // Resolve the destination in normal units, including a satellite
-      // whose parent may still have been magnified in the overview.
-      if (!targetStation) for (const { group } of placed) group.scale.setScalar(1);
-      targetStation = navIndex;
-      camCtl.flyTo(resolveStation(navIndex));
-      setFollow(navIndex);
+      opening = false;
+      if (navIndex === 0) textures.startAll();
+      else textures.start(BODIES[navIndex - 1].id);
+      travel(navIndex);
     },
     setPaused(value) {
       if (paused === value) return;
@@ -298,7 +365,6 @@ export function createScene(canvas, labelHost, { frame, start, onSelectPoi, onSe
       if (paused) cancelAnimationFrame(raf);
       else { last = 0; tick(); }
     },
-    setOrbit(on) { orbiting = !!on; },
     dispose() { resize.disconnect(); cancelAnimationFrame(raf); controls.dispose(); renderer.dispose(); },
   };
 }

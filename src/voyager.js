@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { stars, globe, smooth } from './voyage.js';
 import { spacecraft } from './spacecraft.js';
+import { paleDot } from './pale-dot.js';
 import { fieldNotes } from './field-notes.js';
 import { observations } from './observations.js';
 
@@ -32,7 +33,7 @@ const events = [
   ],
 ];
 
-export async function build({ scene, camera, state, info, tool, signal, seek }) {
+export async function build({ scene, camera, canvas, state, info, tool, signal, seek }) {
   const probe = await spacecraft('voyager', signal);
   const bounds = new T.Box3().setFromObject(probe);
   const factor = 3.5 / bounds.getSize(new T.Vector3()).length();
@@ -56,20 +57,29 @@ export async function build({ scene, camera, state, info, tool, signal, seek }) 
   ring.rotation.set(1.35, 0, 0.17);
   planets[2].add(ring);
   camera.position.z = 5;
+  const portrait = paleDot();
+  scene.add(portrait.quad);
   let stage = 0;
   tool('이전', () => seek((stage - 1) / 4));
   tool('다음', () => seek((stage + 1) / 4));
   return {
-    duration: 48,
+    duration: 66,
     record: () => events[stage][3],
     update(p) {
       const x = p * 4;
       stage = Math.round(x);
       const [year, title, desc] = events[stage];
       const fit = Math.min(camera.aspect, 1);
-      craft.position.set(0.68 * fit, 0.05, 1);
+      // The journey pauses around 1990: the probe turns back, everything goes
+      // dark and silent, and one point of light becomes the photograph.
+      const look = smooth(p, 0.625, 0.69),
+        reveal = Math.min(1, Math.max(0, (p - 0.665) / 0.17)),
+        leave = 1 - smooth(p, 0.885, 0.93);
+      state.hush = look * leave;
+      portrait.update(reveal, leave, canvas);
+      craft.position.set((0.68 - 0.68 * look * leave) * fit, 0.05, 1 - 7 * look * leave);
       craft.scale.setScalar(factor * fit * 1.3);
-      craft.rotation.set(0.43 + state.pitch, 1.2 + p * 3.4 + state.yaw, -0.35);
+      craft.rotation.set(0.43 + state.pitch, 1.2 + p * 3.4 + state.yaw + look * Math.PI, -0.35);
       sky.rotation.y = p * 0.43;
       planets.forEach((planet, i) => {
         const d = x - i;
@@ -79,7 +89,18 @@ export async function build({ scene, camera, state, info, tool, signal, seek }) 
         planet.scale.setScalar((1 - smooth(Math.abs(d), 0.21, 0.66)) * fit);
         planet.rotation.y = x;
       });
-      info('VOYAGER 1 · 경로 재구성', title, desc, year);
+      if (reveal > 0.12 && leave > 0.5)
+        info(
+          reveal > 0.55 ? '실제 사진 · NASA/JPL-Caltech' : 'VOYAGER 1 · 1990. 2. 14.',
+          reveal > 0.55 ? title : '마지막으로 돌아보다',
+          reveal > 0.86
+            ? '원 안의 점이 지구입니다. 지금까지 살았던 모든 사람이 저 안에 있었습니다.'
+            : reveal > 0.55
+              ? '카메라에 스며든 햇빛 줄기 사이로 점 하나가 걸렸습니다.'
+              : '약 60억 km 밖에서, 카메라를 끄기 직전이었습니다.',
+          year,
+        );
+      else info('VOYAGER 1 · 경로 재구성', title, desc, year);
     },
   };
 }

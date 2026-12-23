@@ -1,47 +1,20 @@
 // Mesh builders that turn a body's `render` config (see bodies.js) into Three.js
 // objects. Each returns a Group so callers can position / parent it freely.
 import { TEX, PTEX } from './config.js';
-import { atmosphereMaterial, nightLightsPatch, proceduralMoonMaterial } from './shaders.js';
+import { atmosphereMaterial, coronaMaterial, nightLightsPatch, proceduralMoonMaterial, sunMaterial } from './shaders.js';
 
 const bases = { TEX, PTEX, LRO: new URL('../media/maps/', import.meta.url).href };
 const url = (base, file) => bases[base] + file;
 
-// Soft radial sprite used for the sun's layered corona. Cached — one canvas
-// texture is enough for every glow layer.
-let glowCache = null;
-export function glowTexture(THREE) {
-  if (glowCache) return glowCache;
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.22, 'rgba(255,255,255,0.85)');
-  g.addColorStop(0.5, 'rgba(255,255,255,0.32)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  glowCache = new THREE.CanvasTexture(c);
-  return glowCache;
-}
-
-export function buildSun(THREE, loader, sRGB, radius) {
+export function buildSun(THREE, radius) {
   const group = new THREE.Group();
-  const core = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 96, 96),
-    new THREE.MeshBasicMaterial({ map: sRGB(loader.load(PTEX + 'sunmap.jpg')), toneMapped: false })
-  );
-  group.add(core);
-  const glow = glowTexture(THREE);
-  [{ s: 130, o: 0.6, c: 0xffd88c }, { s: 250, o: 0.34, c: 0xff9f44 }, { s: 460, o: 0.16, c: 0xff7a1e }].forEach((g) => {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glow, color: g.c, transparent: true, opacity: g.o,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
-    }));
-    sp.scale.set(g.s, g.s, 1);
-    group.add(sp);
-  });
-  return { group, mesh: core };
+  const time = { value: 0 };
+  const core = new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 96), sunMaterial(THREE, time));
+  const corona = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), coronaMaterial(THREE, time, radius * 7, radius));
+  corona.frustumCulled = false;
+  corona.userData.decor = true; // not a click target
+  group.add(core, corona);
+  return { group, mesh: core, time };
 }
 
 // Flat ring with radial UVs so a strip texture maps inner->outer correctly.

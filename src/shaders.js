@@ -5,7 +5,7 @@
 // colour function instead — always renders, no network dependency.
 
 // 3D value-noise + 5-octave fbm, shared by every procedural surface.
-const NOISE_GLSL = `
+export const NOISE_GLSL = `
 float h31(vec3 p){ p=fract(p*0.3183099+vec3(0.1,0.2,0.3)); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float vnoise(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
  return mix(mix(mix(h31(i+vec3(0.,0.,0.)),h31(i+vec3(1.,0.,0.)),f.x), mix(h31(i+vec3(0.,1.,0.)),h31(i+vec3(1.,1.,0.)),f.x),f.y),
@@ -90,4 +90,51 @@ export function nightLightsPatch(nightTex, sunDir) {
           'totalEmissiveRadiance += texture2D(nightMap, vMapUv).rgb * nf * vec3(1.0, 0.76, 0.46);'
       );
   };
+}
+
+// Churning granulation with limb darkening. Output is display-referred.
+export function sunMaterial(THREE, time) {
+  return new THREE.ShaderMaterial({
+    uniforms: { time },
+    vertexShader: `varying vec3 p, n, v; void main(){ p=normalize(position); n=normalize(normalMatrix*normal);
+      vec4 mv=modelViewMatrix*vec4(position,1.); v=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
+    fragmentShader: 'precision highp float; varying vec3 p, n, v; uniform float time;' + NOISE_GLSL + `
+      void main(){
+        float warp=fbm(p*4.+time*.035);
+        float cells=fbm(p*17.+warp*2.6-time*.06);
+        float fine=fbm(p*46.-warp*3.+time*.09);
+        float spots=smoothstep(.62,.8,fbm(p*5.2+warp*.9+vec3(9.,2.,time*.012)))*smoothstep(.62,.2,abs(p.y));
+        float heat=.5+.62*cells+.3*fine-.62*spots;
+        float mu=max(0.,dot(normalize(n),normalize(v)));
+        vec3 col=mix(vec3(.68,.13,.01),vec3(1.,.56,.12),smoothstep(.45,.85,heat));
+        col=mix(col,vec3(1.,.93,.68),smoothstep(.82,1.18,heat));
+        col*=.52+.62*pow(mu,.55);
+        col+=vec3(1.,.42,.1)*pow(1.-mu,3.)*.55;
+        gl_FragColor=vec4(col,1.);
+      }`,
+  });
+}
+
+// A camera-facing corona: soft falloff plus slowly drifting streamers.
+export function coronaMaterial(THREE, time, size, radius) {
+  return new THREE.ShaderMaterial({
+    uniforms: { time, size: { value: size }, edge: { value: radius / size } },
+    vertexShader: `uniform float size; varying vec2 p; void main(){ p=position.xy;
+      float grow=length(modelMatrix[0].xyz);
+      vec4 mv=modelViewMatrix*vec4(0.,0.,0.,1.); mv.xy+=p*size*grow; gl_Position=projectionMatrix*mv; }`,
+    fragmentShader: 'precision highp float; varying vec2 p; uniform float time, edge;' + NOISE_GLSL + `
+      void main(){
+        float r=length(p); if(r>1.) discard;
+        float d=max(0.,r-edge*.96)/(1.-edge);
+        vec2 dir=p/max(r,.0001);
+        float ray=fbm(vec3(dir*3.6,time*.05-d*1.3));
+        float fine=fbm(vec3(dir*13.,time*.04-d*2.));
+        float glow=.95*exp(-d*17.)+.42*exp(-d*5.4)*(.35+1.25*ray*fine*2.);
+        glow*=1.-smoothstep(.55,1.,r);
+        gl_FragColor=vec4(mix(vec3(1.,.38,.09),vec3(1.,.86,.6),exp(-d*9.)),glow);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
 }

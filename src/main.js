@@ -17,6 +17,13 @@ const hud = createHud(root, start, {
   onView: syncScene,
 });
 
+// The opening shot plays only on a plain visit, never over a shared link.
+if (!trip) root.classList.add('arriving');
+const reveal = () => root.classList.remove('arriving');
+setTimeout(reveal, 9000);
+root.addEventListener('pointerdown', reveal, { once:true });
+root.addEventListener('keydown', reveal, { once:true });
+
 if (trip) hud.resume(trip.type,trip.progress);
 window.addEventListener('hashchange',()=>{
   const next = readTrip();
@@ -39,9 +46,13 @@ try {
     onSelectPoi: hud.showPoi,
     onZoomOut: hud.zoomOut,
     onSelectBody: hud.go,
+    onDate: hud.showDate,
+    onArrive: reveal,
+    intro: !trip,
   });
   syncScene();
 } catch (error) {
+  reveal();
   console.error('[exoscape] 3D initialization failed', error);
   root.querySelector('.scene-error').hidden = false;
 }

@@ -92,6 +92,12 @@ export function createHud(root, start, { onGo, onView }) {
     keepVisible();
   }
 
+  const note = q('.scale-note'), noteText = note.textContent;
+  function showDate(ms) {
+    note.textContent = ms === null ? noteText :
+      new Date(ms).toISOString().slice(0,10).replaceAll('-','.') + ' · 행성의 방향은 날짜로 계산 · 거리와 크기는 조정';
+  }
+
   function go(i) {
     if (root.classList.contains('focused')) toggleHud();
     // A second tap on the same globe shouldn't move the camera away from
@@ -119,5 +125,5 @@ export function createHud(root, start, { onGo, onView }) {
   }).observe(station);
   setStation(start);
   window.addEventListener('resize', keepVisible);
-  return { station: () => current, showPoi: explorer.showPoi, zoomOut: explorer.zoomOut, resume: explorer.resume, go };
+  return { station: () => current, showPoi: explorer.showPoi, zoomOut: explorer.zoomOut, resume: explorer.resume, showDate, go };
 }

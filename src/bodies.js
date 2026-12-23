@@ -10,7 +10,7 @@ export const OVERVIEW = {
   designation: 'HELIOCENTRIC VIEW',
   name: 'SOLAR SYSTEM',
   blurb: '천체를 선택하면 그곳에서 찍은 사진과 탐사 기록을 볼 수 있습니다.',
-  hint: '천체를 눌러 가까이 이동',
+  hint: '천체를 눌러 가까이 이동 · 드래그로 회전',
   stats: [
     { k: '항성', v: '1 · Sol' },
     { k: '행성', v: '8' },
@@ -18,7 +18,7 @@ export const OVERVIEW = {
     { k: '주요 위성', v: '7' },
     { k: '배경 항성', v: '5,070' },
   ],
-  camera: { pos: [250, 620, 1650], look: [250, 0, 0], min: 40, max: 2200 },
+  camera: { elevation: 36, distance: 2240, min: 300, max: 3900 },
 };
 
 const HINT = '드래그로 시점 이동  ·  휠로 확대/축소';

@@ -18,12 +18,12 @@ export function createMarkers(THREE, labelHost, placed, onSelect, onSelectBody) 
   const destinations = placed.filter(({ body }) => !body.parentNav && body.id !== 'moon')
     .map(({ body, group }, index) => {
       const button = document.createElement('button');
-      button.className = 'body-label' + (index % 2 ? ' above' : '');
+      button.className = 'body-label';
       button.textContent = body.label;
       button.hidden = true;
       button.onclick = () => onSelectBody(body.navIndex);
       labelHost.append(button);
-      return { button, group };
+      return { button, group, radius: body.render.radius, above: index % 2 };
     });
 
   // `placed` items: { body, group } — only those with pois get markers.
@@ -57,19 +57,33 @@ export function createMarkers(THREE, labelHost, placed, onSelect, onSelectBody) 
 
   function update(camera, targetStation, flying, w, h) {
     const occupied = [];
-    for (const { button, group } of destinations) {
+    const focal = h / (2 * Math.tan(camera.fov * Math.PI / 360));
+    const centres = targetStation || flying ? [] : destinations.map(({ group }) => {
+      const p = group.getWorldPosition(v1).project(camera);
+      return [(p.x + 1) * w / 2, (1 - p.y) * h / 2];
+    });
+    for (const [index, { button, group, radius, above }] of destinations.entries()) {
       if (targetStation || flying) {
         if (!button.hidden) button.hidden = true;
         continue;
       }
-      const p = group.getWorldPosition(v1).project(camera);
+      const world = group.getWorldPosition(v1);
+      const reach = radius * group.scale.x * focal / camera.position.distanceTo(world) + 30;
+      const p = world.project(camera);
       const x = (p.x + 1) * w / 2, y = (1 - p.y) * h / 2;
-      const yLabel = y + (button.classList.contains('above') ? -57 : 57);
-      const overlaps = occupied.some(([a,b]) => Math.abs(x-a) < 43 && Math.abs(yLabel-b) < 38);
-      button.hidden = overlaps || Math.abs(p.z) > 1 || x < 10 || x > w-10 || yLabel < 20 || yLabel > h-20;
+      // Prefer the usual side, then try the other before giving up.
+      const side = [above, !above].find(up => {
+        const at = y + (up ? -reach : reach);
+        // A name must not sit on a different planet, where it would mislabel it.
+        return at > 20 && at < h - 20 &&
+          !centres.some(([a,b], i) => i !== index && Math.abs(x-a) < 24 && Math.abs(at-b) < 20) && !occupied.some(([a,b]) => Math.abs(x-a) < 43 && Math.abs(at-b) < 26);
+      });
+      button.hidden = side === undefined || Math.abs(p.z) > 1 || x < 10 || x > w-10;
       if (!button.hidden) {
-        occupied.push([x,yLabel]);
-        button.style.transform = 'translate(' + x + 'px,' + yLabel + 'px) translate(-50%, -50%)';
+        const at = y + (side ? -reach : reach);
+        occupied.push([x,at]);
+        button.classList.toggle('above', !!side);
+        button.style.transform = 'translate(' + x + 'px,' + at + 'px) translate(-50%, -50%)';
       }
     }
     for (let i = 0; i < labels.length; i++) {

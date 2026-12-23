@@ -22,6 +22,20 @@ export function globe(radius, name, detail = true) {
   return new T.Mesh(new T.SphereGeometry(radius, 96, 64), new Material({ map }));
 }
 
+// Round, soft-edged points; without a map they are drawn as squares.
+function disc() {
+  const n = 32,
+    data = new Uint8Array(n * n * 4).fill(255);
+  for (let i = 0; i < n * n; i++) {
+    const r = Math.hypot((i % n) - 15.5, Math.floor(i / n) - 15.5) / 16;
+    data[i * 4 + 3] = 255 * (1 - smooth(r, 0.35, 1));
+  }
+  const map = new T.DataTexture(data, n, n);
+  map.magFilter = map.minFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
 export function particles(count, make, size, opacity = 1) {
   const positions = [],
     colors = [],
@@ -37,11 +51,12 @@ export function particles(count, make, size, opacity = 1) {
   return new T.Points(
     geo,
     new T.PointsMaterial({
+      map: disc(),
       vertexColors: true,
       transparent: true,
       depthWrite: false,
       blending: T.AdditiveBlending,
-      size,
+      size: size * 1.35, // offsets the softened edge
       opacity,
     }),
   );
@@ -86,6 +101,7 @@ export async function mount(root, signal, item, open, start) {
     scale: () => import('./scale.js'),
     hole: () => import('./hole.js'),
     rings: () => import('./rings.js'),
+    birthday: () => import('./birthday.js'),
   };
   const { build } = await factories[item.type]();
   if (signal.aborted) return;
@@ -134,23 +150,28 @@ export async function mount(root, signal, item, open, start) {
     set(q('p'), detail);
     set(q('output'), value);
   }
+  let glide = null; // wheel input eases towards this progress
   function seek(p) {
+    glide = null;
     state.p = clamp(p);
     state.playing = false;
   }
   let frame,
     previous,
     lastDraw = 0,
-    lastView;
-  const observer = new ResizeObserver(() => {
+    lastView,
+    trip,
+    heavy = false;
+  function resize() {
     const w = canvas.clientWidth || 1,
       h = canvas.clientHeight || 1;
-    const budget = ['hole', 'weather'].includes(item.type) ? 850000 : 2500000;
+    const budget = heavy || ['hole', 'weather'].includes(item.type) ? 850000 : 2500000;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.sqrt(budget / (w * h))));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-  });
+  }
+  const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   signal.addEventListener(
     'abort',
@@ -161,7 +182,7 @@ export async function mount(root, signal, item, open, start) {
     },
     { once: true },
   );
-  const trip = await build({ scene, camera, light, state, tool, info, seek, signal, item, canvas, open, root });
+  trip = await build({ scene, camera, light, state, tool, info, seek, signal, item, canvas, open, root, renderer });
   if (signal.aborted) return;
   const updateSound = instruments(root, signal, state, item, (callback) => {
     renderer.render(scene, camera);
@@ -171,6 +192,8 @@ export async function mount(root, signal, item, open, start) {
   if (trip.record) tool('실제 사진', () => open([trip.record()]));
   track.oninput = () => seek(+track.value);
   play.onclick = () => {
+    glide = null;
+    if (trip.blocked?.()) return;
     if (state.p >= 1) {
       trip.reset?.();
       state.p = 0;
@@ -181,7 +204,8 @@ export async function mount(root, signal, item, open, start) {
   canvas.onwheel = (e) => {
     e.preventDefault();
     if (trip.hideTrack) return;
-    seek(state.p + clamp(e.deltaY * (e.deltaMode ? 16 : 1), -180, 180) / 3500);
+    state.playing = false;
+    glide = clamp((glide ?? state.p) + clamp(e.deltaY * (e.deltaMode ? 16 : 1), -180, 180) / (trip.wheel || 3500));
   };
   let drag;
   canvas.onpointerdown = (e) => {
@@ -205,6 +229,13 @@ export async function mount(root, signal, item, open, start) {
     const paused = document.hidden || !!document.querySelector('.viewer[open]');
     updateSound(paused);
     if (paused) return;
+    if (glide !== null) {
+      state.p += (glide - state.p) * (1 - Math.exp(-9 * dt));
+      if (Math.abs(glide - state.p) < 0.0002) {
+        state.p = glide;
+        glide = null;
+      }
+    }
     // An idle ray-traced frame is expensive. Keep the canvas responsive to
     // camera movement and periodically refresh assets that finished loading.
     const view = [state.p, state.yaw, state.pitch, canvas.width, canvas.height].join('/');
@@ -216,6 +247,11 @@ export async function mount(root, signal, item, open, start) {
       if (state.p === 1) state.playing = false;
     }
     trip.update(state.p, state.p * trip.duration, dt);
+    // Ray-traced passages of a longer trip use the smaller pixel budget.
+    if (heavy !== !!trip.heavy) {
+      heavy = !heavy;
+      resize();
+    }
     track.parentNode.classList.toggle('sky-view', !!trip.hideTrack);
     track.value = state.p;
     set(play, state.playing ? '일시 정지' : state.p === 1 ? trip.end || '다시 보기' : '재생');

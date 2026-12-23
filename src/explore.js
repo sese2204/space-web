@@ -42,7 +42,7 @@ const weather = {
   earth:['오로라의 밤','번개와 궤도 일출','iss040e124583'],
   mars:['푸른 일몰','저무는 태양과 먼지폭풍','PIA19400'],
   moon:['지구돋이','달 궤도에서 본 지구','as08-14-2383'],
-  jupiter:['대적점 비행','소용돌이와 번개','PIA00022'],
+  jupiter:['대적점 비행','보이저 사진 속 소용돌이','PIA00022'],
   saturn:['북극의 육각형','제트류 상공','PIA21348'],
   titan:['메테인 비','안개 속 호수','PIA06230'],
   enceladus:['얼음 분수','남극의 분출 기둥','PIA11136'],
@@ -52,6 +52,7 @@ const weather = {
 
 export function activitiesFor(id) {
   if (!id) return [
+    { type: 'birthday', title: '내가 태어난 날의 우주', note: '그날 떠난 빛을 타고 별까지', cover: 'birthday' },
     { type: 'hole', title: '블랙홀 접근', note: '중력 렌즈 · 시간 지연', cover: 'hole' },
     { type: 'voyager', title: '보이저 1호', note: '1977–2012 · 실제 기록', cover: 'voyager' },
     { type: 'compare', title: '우주 규모 비교', note: '지름 · 산 높이 · 한국', cover: 'compare' },
@@ -114,7 +115,7 @@ export function createExplorer(root, onView) {
     });
   }
   root.querySelector('.viewer').addEventListener('close',refreshVisits);
-  async function launch(item, label, start) {
+  async function launch(item, label, start, seamless) {
     if (item.records) {
       archive.open(item.followUp ? [...item.records, item.followUp] : item.records);
       return;
@@ -123,7 +124,8 @@ export function createExplorer(root, onView) {
     controller = new AbortController();
     const { signal } = controller;
     dialog.querySelector('#activity-title').textContent = label + '  /  ' + item.title;
-    workspace.innerHTML = '<p class="exp-message" role="status">관측 자료를 준비하고 있습니다…</p>';
+    dialog.classList.toggle('seamless', !!seamless);
+    workspace.innerHTML = seamless ? '' : '<p class="exp-message" role="status">관측 자료를 준비하고 있습니다…</p>';
     dialog.showModal();
     onView();
     try {
@@ -179,7 +181,7 @@ export function createExplorer(root, onView) {
   }
   function zoomOut() {
     const item = items.find(a => a.type === 'scale');
-    if (item && !root.querySelector('dialog[open]')) launch(item,'지구',.27);
+    if (item && !root.querySelector('dialog[open]')) launch(item,'지구',.207,true);
   }
   function resume(type, start) {
     const item = items.find(a=>a.type===type && !['surface','time'].includes(type));

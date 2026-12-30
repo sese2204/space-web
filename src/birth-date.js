@@ -1,30 +1,39 @@
 // A typed date instead of the browser's calendar: birthdays are known, not browsed.
 const fields = [
-  ['year', '년', 4, '1995'],
-  ['month', '월', 2, '03'],
-  ['day', '일', 2, '12'],
+  ['year', '년', 4],
+  ['month', '월', 2],
+  ['day', '일', 2],
 ];
 
 /** Joins loose parts such as 1995, 3, 7 into 1995-03-07. */
 export const joinDate = (year, month, day) =>
   [year, month.padStart(2, '0'), day.padStart(2, '0')].join('-');
 
-export function dateForm({ check, submit, today }) {
+export function dateForm({
+  check,
+  submit,
+  years,
+  ask = '언제 태어났나요?',
+  action = '그날로 떠나기',
+  hints = ['1995', '03', '12'],
+  note: quiet = '입력한 날짜는 저장하거나 전송하지 않습니다.',
+  wrong = '1905년부터 오늘까지의 날짜를 입력해 주세요.',
+  tail = '이었습니다.',
+}) {
   const form = document.createElement('form');
   form.className = 'birth-form';
   form.noValidate = true;
-  form.innerHTML = `<h3 id="birth-ask">언제 태어났나요?</h3>
+  form.innerHTML = `<h3 id="birth-ask">${ask}</h3>
     <div class="digits" role="group" aria-labelledby="birth-ask">${fields
       .map(
-        ([id, unit, size, hint]) => `<label class="${id}"><input id="birth-${id}" inputmode="numeric" pattern="[0-9]*"
-          autocomplete="off" data-1p-ignore data-lpignore="true" placeholder="${hint}" maxlength="${size}" aria-label="${unit}"><span aria-hidden="true">${unit}</span></label>`,
+        ([id, unit, size], i) => `<label class="${id}"><input id="birth-${id}" inputmode="numeric" pattern="[0-9]*"
+          autocomplete="off" data-1p-ignore data-lpignore="true" placeholder="${hints[i]}" maxlength="${size}" aria-label="${unit}"><span aria-hidden="true">${unit}</span></label>`,
       )
       .join('')}</div>
-    <button>그날로 떠나기</button>
+    <button>${action}</button>
     <p role="status"></p>`;
   const inputs = [...form.querySelectorAll('input')],
     status = form.querySelector('p');
-  const quiet = '입력한 날짜는 저장하거나 전송하지 않습니다.';
   status.textContent = quiet;
   const value = () => (inputs[0].value.length === 4 && inputs[1].value && inputs[2].value ? joinDate(...inputs.map((i) => i.value)) : '');
   const refresh = () => {
@@ -32,7 +41,7 @@ export function dateForm({ check, submit, today }) {
     form.classList.toggle('ready', ms !== null);
     status.classList.remove('wrong');
     status.textContent =
-      ms === null ? quiet : new Date(ms).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', weekday: 'long' }) + '이었습니다. ' + quiet;
+      ms === null ? quiet : new Date(ms).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', weekday: 'long' }) + tail + ' ' + quiet;
   };
   const fill = (digits) => {
     inputs[0].value = digits.slice(0, 4);
@@ -42,7 +51,7 @@ export function dateForm({ check, submit, today }) {
     refresh();
   };
   const step = (index, by) => {
-    const limits = [[1905, today.getUTCFullYear()], [1, 12], [1, 31]][index],
+    const limits = [years, [1, 12], [1, 31]][index],
       input = inputs[index],
       from = input.value ? +input.value : +input.placeholder - by;
     input.value = String(Math.min(limits[1], Math.max(limits[0], from + by))).padStart(index ? 2 : 4, '0');
@@ -89,7 +98,7 @@ export function dateForm({ check, submit, today }) {
       return submit(ms);
     }
     status.classList.add('wrong');
-    status.textContent = '1905년부터 오늘까지의 날짜를 입력해 주세요.';
+    status.textContent = wrong;
     (inputs.find((i) => !i.value) || inputs[0]).focus();
   };
   return {

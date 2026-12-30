@@ -4,6 +4,7 @@ import { globe, particles, stars, smooth, clamp, random } from './voyage.js';
 import { horizontal, localTime } from './horizon.js';
 import { STARS_URL } from './config.js';
 import { holeLayer } from './hole.js';
+import { NOISE_GLSL } from './shaders.js';
 
 const levels = [
   ['서울', '지구 위의 출발점', '도시'],
@@ -43,6 +44,38 @@ function cloud(index) {
     },
     0.013,
   );
+}
+
+// Everything we can see: the web of galaxies out to the oldest light.
+function horizonBall() {
+  const web = cloud(9),
+    at = web.geometry.attributes.position,
+    v = new T.Vector3(),
+    rng = random(91);
+  for (let i = 0; i < at.count; i++) {
+    v.fromBufferAttribute(at, i);
+    if (v.length() > 2.35) v.setLength(2.35 * rng() ** 0.3);
+    v.multiplyScalar(0.72);
+    at.setXYZ(i, v.x, v.y, v.z);
+  }
+  web.geometry.computeBoundingSphere();
+  const rim = new T.Mesh(
+    new T.SphereGeometry(1.76, 96, 64),
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      uniforms: { alpha: { value: 0 } },
+      vertexShader: `varying vec3 n, v, at; void main(){ at=position; vec4 q=modelViewMatrix*vec4(position,1.);
+        n=normalize(normalMatrix*normal); v=normalize(-q.xyz); gl_Position=projectionMatrix*q; }`,
+      fragmentShader: `varying vec3 n, v, at; uniform float alpha; ${NOISE_GLSL}
+        void main(){ float edge=1.-max(0.,dot(normalize(n),normalize(v)));
+          float spots=fbm(at*4.5);
+          vec3 col=mix(vec3(.22,.36,.85),vec3(1.,.6,.3),smoothstep(.38,.62,spots));
+          gl_FragColor=vec4(col,alpha*(pow(edge,3.)*.75+.05)*(.55+.9*spots)); }`,
+    }),
+  );
+  return { web, rim };
 }
 
 function spiral(index) {
@@ -126,7 +159,8 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
   layers[8].add(cloud(8));
   layers[9].add(cloud(9));
   const home = new T.Mesh(new T.SphereGeometry(0.013), new T.MeshBasicMaterial({ color: 0xabe8ff }));
-  layers[10].add(home);
+  const ball = horizonBall();
+  layers[10].add(home, ball.web, ball.rim);
   // The same galaxy again, this time flown into from the universe.
   const inner = spiral(6);
   layers[11].add(inner);
@@ -332,7 +366,7 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
             : i <= 5
               ? smooth(d, -0.66, -0.24) * (1 - smooth(d, 0.25, 0.68))
               : 1 - smooth(Math.abs(d), 0.27, 1.1);
-        const zoom = i === 10 ? 1 : Math.exp(-clamp(d, -0.65, 1.15) * 2.4);
+        const zoom = i === 10 ? 1 + 2 * (1 - smooth(x, 9.3, 10)) : Math.exp(-clamp(d, -0.65, 1.15) * 2.4);
         layer.scale.setScalar(fit * zoom * (i === 9 ? Math.exp(-smooth(x, 9.4, 10) * 3) : 1));
         layer.rotation.set(i === 6 || i === 7 ? 0.8 : -0.1, state.yaw + time * 0.013, -0.14);
         for (const o of layer.children) {
@@ -341,6 +375,7 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
           if (o.isPoints) o.material.size = 0.019 * clamp(zoom, 0.45, 2);
         }
       }
+      ball.rim.material.uniforms.alpha.value = ball.rim.material.opacity;
       // Falling inwards: the galaxy swells past the camera until only its
       // crowded centre is left.
       const dive = layers[11];

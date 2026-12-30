@@ -85,6 +85,8 @@ export const observations = {
       '어두운 표면 위에 흰 점처럼 남은 수많은 충돌 흔적을 확대해 보세요.', 'NASA/JPL/DLR'),
   ],
   saturn: [
+    photo('PIA17652', 'CASSINI · 2013', '북극 위에서 본 육각형',
+      '북극 바로 위에서 내려다본 모습으로 다시 투영한 영상입니다. 입자의 종류를 구분하려고 색을 바꿔 표현했습니다.', 'NASA/JPL-Caltech/SSI/Hampton University'),
     photo('PIA17172', 'CASSINI · 2013', '토성의 그림자에서',
       '태양이 토성 뒤로 숨었을 때 카시니가 촬영한 모자이크입니다. 역광 속에서 희미한 바깥 고리까지 빛납니다.', 'NASA/JPL-Caltech/SSI'),
   ],
@@ -101,6 +103,8 @@ export const observations = {
       '보이저 2호가 지나가며 본 천왕성입니다. 옅은 청록색 대기가 가장자리로 갈수록 어두워집니다.', 'NASA/JPL-Caltech'),
   ],
   neptune: [
+    photo('PIA00052', 'VOYAGER 2 · 1989', '가까이에서 본 대흑점',
+      '최근접 45시간 전, 약 280만 km 거리에서 촬영했습니다. 어두운 소용돌이 가장자리를 따라 흰 구름이 걸려 있습니다.', jpl),
     photo('PIA01492', 'VOYAGER 2', '해왕성의 대흑점',
       '초록색과 주황색 필터 사진을 합성했습니다. 대흑점 옆으로 길게 늘어진 밝은 구름이 보입니다.', jpl),
   ],

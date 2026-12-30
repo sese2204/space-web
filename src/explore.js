@@ -40,14 +40,14 @@ const photos = Object.fromEntries(Object.entries(observations).map(([id, records
 const weather = {
   sun:['태양 홍염','태양 가장자리의 플라스마','GSFC_20171208_Archive_e001507'],
   earth:['오로라의 밤','번개와 궤도 일출','iss040e124583'],
-  mars:['푸른 일몰','저무는 태양과 먼지폭풍','PIA19400'],
+  mars:['푸른 일몰','해 둘레에 번지는 푸른빛','weather-mars'],
   moon:['지구돋이','달 궤도에서 본 지구','as08-14-2383'],
-  jupiter:['대적점 비행','보이저 사진 속 소용돌이','PIA00022'],
-  saturn:['북극의 육각형','제트류 상공','PIA21348'],
-  titan:['메테인 비','안개 속 호수','PIA06230'],
+  jupiter:['대적점 비행','보이저 사진 속 소용돌이','weather-jupiter'],
+  saturn:['북극의 육각형','카시니 사진 속 제트류','weather-saturn'],
+  titan:['메테인 비','안개 속 호수','weather-titan'],
   enceladus:['얼음 분수','남극의 분출 기둥','PIA11136'],
   io:['화산 분출','빛나는 분연주','PIA02592'],
-  neptune:['폭풍 속으로','대흑점과 강풍','PIA01492'],
+  neptune:['폭풍 속으로','보이저 사진 속 대흑점','weather-neptune'],
 };
 
 export function activitiesFor(id) {
@@ -55,8 +55,8 @@ export function activitiesFor(id) {
     { type: 'birthday', title: '내가 태어난 날의 우주', note: '그날 떠난 빛을 타고 별까지', cover: 'birthday' },
     { type: 'hole', title: '블랙홀 접근', note: '중력 렌즈 · 시간 지연', cover: 'hole' },
     { type: 'voyager', title: '보이저 1호', note: '1977–2012 · 실제 기록', cover: 'voyager' },
-    { type: 'compare', title: '우주 규모 비교', note: '지름 · 산 높이 · 한국', cover: 'compare' },
-    { type: 'time', title: '시간 여행', note: '행성 궤도 · 일식과 월식', cover: 'PIA17172' },
+    { type: 'compare', title: '우주 규모 비교', note: '달에서 베텔게우스까지', cover: 'compare' },
+    { type: 'time', title: '시간 여행', note: '2035년 고성 개기일식까지', cover: 'time' },
     { title: '심우주 사진', note: '성운과 은하 · 4장', records: sky },
   ];
   const items = [];
@@ -132,12 +132,9 @@ export function createExplorer(root, onView) {
       if (item.type === 'surface') {
         const module = await import('./surface.js');
         if (!signal.aborted) await module.mount(workspace, signal, item.site, () => archive.open([item.view]));
-      } else if (item.type !== 'time') {
+      } else {
         const module = await import('./voyage.js');
         if (!signal.aborted) await module.mount(workspace, signal, item, list => archive.open(list), start);
-      } else {
-        const module = await import('./clock.js');
-        if (!signal.aborted) module.mount(workspace, signal);
       }
       if (!signal.aborted) {
         journal.mark('trip/'+root.querySelector('.station').dataset.body+'/'+item.type);
@@ -184,7 +181,7 @@ export function createExplorer(root, onView) {
     if (item && !root.querySelector('dialog[open]')) launch(item,'지구',.207,true);
   }
   function resume(type, start) {
-    const item = items.find(a=>a.type===type && !['surface','time'].includes(type));
+    const item = items.find(a=>a.type===type && type!=='surface');
     if (item) launch(item,root.querySelector('h1').textContent,start);
   }
   return { setStation, showPoi, zoomOut, resume };

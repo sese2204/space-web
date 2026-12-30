@@ -3,10 +3,12 @@ import { navIndexOfBody } from './bodies.js';
 
 const root = document.getElementById('exo-root');
 function readTrip() {
-  const match = /^#trip\/([a-z]+)\/([a-z]+)\/(\d{1,4})$/.exec(location.hash);
-  if (!match || +match[3] > 1000) return;
+  const match = /^#trip\/([a-z]+)\/([a-z]+)\/(\d{1,4}|\d{8})$/.exec(location.hash);
+  // Time travel links carry a date; every other trip carries its progress.
+  const dated = match?.[2] === 'time' && match[3].length === 8;
+  if (!match || (!dated && +match[3] > 1000)) return;
   const station = match[1] === 'system' ? 0 : navIndexOfBody(match[1]);
-  if (station >= 0) return { station, type:match[2], progress:+match[3]/1000 };
+  if (station >= 0) return { station, type:match[2], progress:dated ? match[3] : +match[3]/1000 };
 }
 const trip = readTrip();
 const start = trip?.station ?? navIndexOfBody('earth');

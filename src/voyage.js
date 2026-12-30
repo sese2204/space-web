@@ -102,6 +102,7 @@ export async function mount(root, signal, item, open, start) {
     hole: () => import('./hole.js'),
     rings: () => import('./rings.js'),
     birthday: () => import('./birthday.js'),
+    time: () => import('./timetravel.js'),
   };
   const { build } = await factories[item.type]();
   if (signal.aborted) return;
@@ -126,7 +127,7 @@ export async function mount(root, signal, item, open, start) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: item.type !== 'hole' });
   renderer.setClearColor(0x010309);
   const state = {
-    p: start ?? 0,
+    p: item.type === 'time' ? 0 : start ?? 0,
     yaw: 0,
     pitch: 0,
     playing: !matchMedia('(prefers-reduced-motion: reduce)').matches && start == null,
@@ -178,13 +179,14 @@ export async function mount(root, signal, item, open, start) {
     () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      trip?.dispose?.(); // while the renderer still knows its render targets
       dispose(scene, renderer);
     },
     { once: true },
   );
-  trip = await build({ scene, camera, light, state, tool, info, seek, signal, item, canvas, open, root, renderer });
+  trip = await build({ scene, camera, light, state, tool, info, seek, signal, item, canvas, open, root, renderer, start });
   if (signal.aborted) return;
-  const updateSound = instruments(root, signal, state, item, (callback) => {
+  const updateSound = instruments(root, signal, state, item, () => trip.mark ?? Math.round(state.p * 1000), (callback) => {
     renderer.render(scene, camera);
     canvas.toBlob(callback);
   });
@@ -203,7 +205,7 @@ export async function mount(root, signal, item, open, start) {
   };
   canvas.onwheel = (e) => {
     e.preventDefault();
-    if (trip.hideTrack) return;
+    if (trip.hideTrack) return trip.zoom?.(e.deltaY * (e.deltaMode ? 16 : 1));
     state.playing = false;
     glide = clamp((glide ?? state.p) + clamp(e.deltaY * (e.deltaMode ? 16 : 1), -180, 180) / (trip.wheel || 3500));
   };

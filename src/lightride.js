@@ -181,6 +181,29 @@ export function createFlow(unit) {
   return points(list, unit, { flow: true });
 }
 
+/** A name that keeps its size on screen, however far away it is. */
+export function caption(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.font = '500 32px "Space Grotesk", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#000';
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = '#e3efff';
+  ctx.fillText(text, 256, 32);
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  const mark = new T.Sprite(
+    new T.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false }),
+  );
+  mark.scale.set(0.3, 0.0375, 1);
+  mark.center.set(0.5, 1.7);
+  return mark;
+}
+
 /** A site globe scaled to radius 1, lit along the shared sun vector. */
 export function world(id, sun) {
   const spec = BODIES.find((b) => b.id === id),
@@ -213,16 +236,18 @@ export function turnTo(object, lat, lon, out, north) {
 /** The destination: the site's sun shader, recoloured for another star. */
 export function createSun() {
   const { group, mesh, time } = buildSun(T, 1),
-    tint = { value: new T.Color(1, 1, 1) };
+    tint = { value: new T.Color(1, 1, 1) },
+    power = { value: 1 }; // strength of the corona
   for (const part of group.children) {
     const mat = part.material;
     mat.uniforms.tint = tint;
+    mat.uniforms.power = power;
     mat.fragmentShader = mat.fragmentShader
-      .replace('void main(){', 'uniform vec3 tint; void main(){')
+      .replace('void main(){', 'uniform vec3 tint; uniform float power; void main(){')
       .replace(/}\s*$/, `float heat=dot(gl_FragColor.rgb,vec3(.42,.4,.18));
-        gl_FragColor.rgb=mix(tint*tint*(.34+heat*.95),vec3(1.),smoothstep(.72,1.25,heat)*.62); }`);
+        gl_FragColor.rgb=mix(tint*tint*(.34+heat*.95),vec3(1.),smoothstep(.72,1.25,heat)*.62);${mat.transparent ? ' gl_FragColor.a*=power;' : ''} }`);
   }
   // `heat` is already a local in the photosphere shader.
   mesh.material.fragmentShader = mesh.material.fragmentShader.replace(/float heat=dot[\s\S]*$/, (s) => s.replaceAll('heat', 'glow'));
-  return { group, time, tint: tint.value };
+  return { group, time, power, tint: tint.value };
 }

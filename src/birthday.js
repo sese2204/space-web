@@ -4,7 +4,7 @@ import { STARS_URL } from './config.js';
 import { createStreaks } from './streaks.js';
 import { birthMoment, birthStar, lifetime, lightMinutes, moonOn, wanderersOver, YEAR } from './starlight.js';
 import { neighbors } from './data/neighbors.js';
-import { createFlow, createHeavens, createSun, direction, flare, starColor, turnTo, world } from './lightride.js';
+import { caption, createFlow, createHeavens, createSun, direction, flare, starColor, turnTo, world } from './lightride.js';
 import { dateForm } from './birth-date.js';
 import { CARD, drawCard } from './birth-card.js';
 
@@ -16,29 +16,6 @@ const korean = (ms) => {
 };
 const mix = T.MathUtils.lerp;
 const span = (p, a, b) => clamp((p - a) / (b - a));
-
-/** A name that keeps its size on screen, however far away it is. */
-function caption(text) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  ctx.font = '500 32px "Space Grotesk", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.shadowColor = '#000';
-  ctx.shadowBlur = 8;
-  ctx.fillStyle = '#e3efff';
-  ctx.fillText(text, 256, 32);
-  const map = new T.CanvasTexture(canvas);
-  map.colorSpace = T.SRGBColorSpace;
-  const mark = new T.Sprite(
-    new T.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false }),
-  );
-  mark.scale.set(0.3, 0.0375, 1);
-  mark.center.set(0.5, 1.7);
-  return mark;
-}
 
 // A fly-by: rush in from afar, linger near `hold`, then sweep past the camera.
 function flyBy(object, u, hold, exit) {
@@ -70,7 +47,6 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     goal = createSun(),
     beacon = flare('#ffffff', 0.34),
     homeSun = flare('#ffe2b0', 0.11);
-  signal.addEventListener('abort', () => heavens.dispose(), { once: true });
   moon.group.rotation.y = -Math.PI / 2; // the near side
   jupiter.group.rotation.set(0.12, 2.4, 0.05);
   saturn.group.rotation.set(0.3, 0, -0.12);
@@ -186,7 +162,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
   card.querySelector('.share').onclick = () => navigator.share({ files: [file] }).catch(() => {});
 
   const picker = dateForm({
-    today: new Date(now + 9 * 3600000),
+    years: [1905, new Date(now + 9 * 3600000).getUTCFullYear()],
     check: (value) => birthMoment(value, now),
     submit(ms) {
       birth = Math.min(ms, now);
@@ -281,6 +257,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
 
   const trip = {
     duration: 58,
+    dispose: () => heavens.dispose(),
     animating: true,
     hideTrack: true,
     blocked: () => birth === null,

@@ -40,7 +40,7 @@ function sound(type) {
   };
 }
 
-export function instruments(root, signal, state, item, capture) {
+export function instruments(root, signal, state, item, mark, capture) {
   const header = root.parentNode.querySelector('header');
   const box = document.createElement('details');
   box.className = 'instruments';
@@ -82,7 +82,7 @@ export function instruments(root, signal, state, item, capture) {
       'trip',
       root.closest('main').querySelector('.station').dataset.body,
       item.type,
-      Math.round(state.p * 1000),
+      mark(),
     ].join('/');
     try {
       await navigator.clipboard.writeText(url.href);

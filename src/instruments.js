@@ -5,15 +5,17 @@ function sound(type) {
     pan = audio.createStereoPanner();
   volume.gain.value = 0;
   volume.connect(pan).connect(audio.destination);
-  const breathing = type === 'eva';
-  if (breathing) {
+  const breathing = type === 'eva',
+    engine = type === 'land';
+  let filter;
+  if (breathing || engine) {
     const noise = audio.createBuffer(1, audio.sampleRate * 3, audio.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    const source = audio.createBufferSource(),
-      filter = audio.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 800;
+    const source = audio.createBufferSource();
+    filter = audio.createBiquadFilter();
+    filter.type = engine ? 'lowpass' : 'bandpass';
+    filter.frequency.value = engine ? 160 : 800;
     source.buffer = noise;
     source.loop = true;
     source.connect(filter).connect(volume);
@@ -29,8 +31,13 @@ function sound(type) {
   }
   return {
     stop: () => audio.close(),
-    update({ yaw, p, hush = 0 }, paused) {
+    update({ yaw, p, hush = 0, thrust = 0 }, paused) {
       const t = audio.currentTime;
+      if (engine) {
+        filter.frequency.setTargetAtTime(110 + thrust * 420, t, 0.08);
+        volume.gain.setTargetAtTime(paused ? 0 : thrust * 0.5, t, 0.08);
+        return;
+      }
       const value = breathing
         ? 0.03 + 0.34 * Math.abs(Math.sin(t * 1.12)) ** 3
         : 0.03 * (1 + 0.24 * Math.sin(t * 0.45));
@@ -101,6 +108,7 @@ export function instruments(root, signal, state, item, mark, capture) {
         track.stop();
         track = null;
       } else track = sound(item.type);
+      state.sound = !!track; // trips add their own short sounds to it
       audio.textContent = track ? '효과음 끄기' : '효과음 켜기';
       audio.setAttribute('aria-pressed', String(!!track));
       status(track ? '합성 효과음이 재생됩니다.' : '');
@@ -139,6 +147,17 @@ export function instruments(root, signal, state, item, mark, capture) {
     }
   };
   root.addEventListener('pointerdown', () => (box.open = false), { signal });
+  // Escape closes this menu, not the trip under it. The key is caught as well as
+  // the cancel, which a browser may refuse to hold off the second time.
+  const shut = (e) => {
+    if (!box.open || document.querySelector('.viewer[open]')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    box.open = false;
+    box.querySelector('summary').focus();
+  };
+  root.closest('dialog').addEventListener('cancel', (e) => e.target === e.currentTarget && shut(e), { signal, capture: true });
+  window.addEventListener('keydown', (e) => e.key === 'Escape' && !e.isComposing && shut(e), { signal, capture: true });
   signal.addEventListener(
     'abort',
     () => {

@@ -1,171 +1,159 @@
+// A spacewalk around the full-size station with a jet pack.
 import * as T from 'three';
-import { globe, stars } from './voyage.js';
-import { TEX } from './config.js';
 import { spacecraft } from './spacecraft.js';
+import { createDrift, createHunt, mood } from './drift.js';
+import { solidCells, bump, createSlide, inSight } from './solid.js';
+import { createOrbit } from './dusk.js';
+import { toolSpots } from './deal.js';
 import { crew } from './explore.js';
 
-function station() {
-  const iss = new T.Group();
-  const panel = document.createElement('canvas');
-  panel.width = 192;
-  panel.height = 768;
-  const ctx = panel.getContext('2d');
-  ctx.fillStyle = '#cc9655';
-  ctx.fillRect(0, 0, 192, 768);
-  for (let i = 0; i < 16; i++)
-    for (let j = 0; j < 48; j++) {
-      ctx.fillStyle = (i + j) % 3 === 0 ? '#233865' : '#19254a';
-      ctx.fillRect(12 * i + 1, 16 * j + 1, 11, 15);
-    }
-  const texture = new T.CanvasTexture(panel);
-  texture.colorSpace = T.SRGBColorSpace;
-  const solar = new T.MeshStandardMaterial({ map: texture, roughness: 0.38, metalness: 0.18 });
-  const metal = new T.MeshStandardMaterial({ color: 0xdad7d0, metalness: 0.2, roughness: 0.46 });
-  const trim = new T.MeshStandardMaterial({ color: 0x51637c });
-  function part(shape, mat, x, y, z) {
-    const obj = new T.Mesh(shape, mat);
-    obj.position.set(x, y, z);
-    iss.add(obj);
-    return obj;
-  }
-  const box = (w, h, d, mat, ...pos) => part(new T.BoxGeometry(w, h, d), mat, ...pos);
-  for (const y of [-0.3, 0.3]) box(28, 0.09, 0.1, metal, 0, y, 0);
-  for (let i = -14; i < 14; i++)
-    box(0.06, 1.2, 0.06, metal, i + 0.5, 0, 0).rotation.z = (i % 2 ? 1 : -1) * 1.03;
-  for (const x of [-12, -8, 8, 12]) {
-    box(0.09, 14, 0.1, metal, x, 0, 0);
-    for (const side of [-1, 1]) {
-      for (const d of [-1, 1]) box(1.42, 6, 0.08, solar, x + d * 0.81, side * 3.7, 0).rotation.y = -0.23;
-      box(3.28, 0.1, 0.12, metal, x, side * 6.72, 0);
-    }
-  }
-  for (const x of [-4.6, -2.4, 0, 2.4, 4.6]) {
-    part(new T.CylinderGeometry(0.88, 0.88, 2.12, 32), metal, x, 0, 0).rotation.z = Math.PI / 2;
-    for (const side of [-1, 1])
-      part(new T.CylinderGeometry(0.91, 0.91, 0.12, 32), trim, x + side * 0.92, 0, 0).rotation.z = Math.PI / 2;
-    box(1.6, 0.038, 0.04, metal, x, 0.44, 0.85);
-  }
-  for (const y of [-1.65, 1.65]) {
-    part(new T.CylinderGeometry(0.69, 0.69, 2.1, 32), metal, 0, y, 0);
-    part(new T.CylinderGeometry(0.74, 0.74, 0.24, 32), trim, 0, y * 1.61, 0);
-  }
-  part(new T.CylinderGeometry(0.58, 0.82, 1.2, 12), trim, 0, 0, 1.1).rotation.x = Math.PI / 2;
-  return iss;
+const SPAN = 109; // metres across the truss
+const BODY = 0.65; // radius of the walker
+const FAR = 160; // metres from the station a walker may drift
+const IDLE = 2; // seconds with hands off before the view may follow the Sun down
+const LINGER = 150; // seconds after which the hours pass for those who only float
+
+function tools() {
+  const steel = new T.MeshStandardMaterial({ color: 0xc9ced6, metalness: 1, roughness: 0.3 }),
+    grip = new T.MeshStandardMaterial({ color: 0xd8571c, roughness: 0.55 });
+  return () => {
+    const group = new T.Group(), add = (shape, mat, x, turn = 0) => {
+      const o = new T.Mesh(shape, mat);
+      o.position.x = x;
+      o.rotation.z = turn;
+      group.add(o);
+    };
+    add(new T.CylinderGeometry(0.035, 0.035, 0.34, 16), grip, -0.12, Math.PI / 2);
+    add(new T.CylinderGeometry(0.018, 0.018, 0.3, 12), steel, 0.18, Math.PI / 2);
+    add(new T.CylinderGeometry(0.05, 0.05, 0.09, 6), steel, 0.35, Math.PI / 2);
+    return group;
+  };
 }
 
-export function build({ scene, camera, light, info, tool, state, signal, root }) {
-  const earth = globe(90, 'earth'),
-    iss = station(),
-    star = stars();
-  const clouds = new T.Mesh(
-    new T.SphereGeometry(90.3, 96, 64),
-    new T.MeshBasicMaterial({
-      map: new T.TextureLoader().load(TEX + 'earth_clouds_1024.png'),
-      transparent: true,
-      opacity: 0.62,
-      depthWrite: false,
-    }),
-  );
-  earth.add(clouds);
-  earth.position.set(0, -86, -47);
-  iss.rotation.z = 0.19;
-  light.position.set(-4, 3, 4);
-  scene.add(star, earth, iss);
-  const model = new T.Group();
-  scene.add(model);
-  spacecraft('iss', signal)
-    .then((object) => {
-      model.add(object);
-      model.scale.setScalar(0.24);
-      model.rotation.set(0.15, -0.26, 0.18);
-      model.position.set(0, 0, -4.8);
-      iss.visible = false;
-    })
-    .catch((error) => {
-      if (!signal.aborted) console.warn('ISS', error);
-    });
-  const anchor = new T.Vector3(-2, -0.4, 0.9),
-    position = new T.Vector3(1.5, 0.2, 11);
-  const velocity = new T.Vector3(-0.12, 0.025, 0.04),
-    keys = new Set();
-  const cable = new T.Line(
-    new T.BufferGeometry().setFromPoints(Array.from({ length: 27 }, () => new T.Vector3())),
-    new T.LineBasicMaterial({ color: 0xffcf75 }),
-  );
-  cable.frustumCulled = false;
-  scene.add(cable);
-  root.querySelector('.voyage').classList.add('helmet');
-  const deck = root.querySelector('.tools');
-  function thrustKey(key) {
-    if (!['a', 'w', 's', 'd'].includes(key) || document.querySelector('.viewer[open]')) return;
-    keys.add(key);
-    if (state.p === 1) state.p = 0;
-    state.playing = true;
-  }
-  for (const [key, arrow, name] of [
-    ['a', '←', '왼쪽'],
-    ['w', '↑', '전진'],
-    ['s', '↓', '후진'],
-    ['d', '→', '오른쪽'],
-  ]) {
-    const btn = tool(arrow, () => {});
-    btn.ariaLabel = name;
-    btn.onpointerdown = (e) => {
-      thrustKey(key);
-      btn.setPointerCapture(e.pointerId);
-    };
-    btn.onlostpointercapture = () => keys.delete(key);
-  }
-  deck.classList.add('thrusters');
-  tool('정지', () => velocity.setScalar(0));
-  tool('복귀', () => {
-    position.set(1.5, 0.2, 11);
-    velocity.setScalar(0);
-    state.yaw = state.pitch = 0;
+export async function build({ scene, camera, light, info, tool, signal, root, canvas, renderer, state }) {
+  const model = await spacecraft('iss', signal), station = new T.Group();
+  const box = new T.Box3().setFromObject(model), size = box.getSize(new T.Vector3());
+  model.position.sub(box.getCenter(new T.Vector3()));
+  station.add(model);
+  station.scale.setScalar(SPAN / Math.max(size.x, size.y, size.z));
+  station.traverse((o) => {
+    if (o.isMesh) o.castShadow = o.receiveShadow = true;
   });
-  window.addEventListener('keydown', (e) => thrustKey(e.key.toLowerCase()), { signal });
-  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()), { signal });
-  window.addEventListener('blur', () => keys.clear(), { signal });
+  station.updateMatrixWorld(true);
+  const solid = solidCells(station, 0.7);
+
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFSoftShadowMap;
+  camera.near = 0.08;
+  camera.far = 9000;
+  camera.fov = 62;
+  camera.updateProjectionMatrix();
+  scene.add(station);
+  light.castShadow = true;
+  light.shadow.mapSize.set(4096, 4096);
+  Object.assign(light.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, near: 1, far: 220 });
+  light.shadow.normalBias = 0.05;
+  light.shadow.bias = -0.0004;
+  const shine = mood(renderer, 0x02040a, 0x35608f, 0.62), shiny = [];
+  scene.environment = shine.texture;
+  station.traverse((o) => o.isMesh && shiny.push(...[].concat(o.material)));
+  const orbit = createOrbit({ scene, light, renderer, shiny });
+
+  /** Puts the edge of the Earth where neither the captions nor the buttons cover it. */
+  const pitch = () => {
+    const w = canvas.clientWidth, h = canvas.clientHeight, down = h < 520 ? 0.5 : w < 620 ? 0.47 : 0.58;
+    return Math.atan((2 * down - 1) * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) - orbit.dip;
+  };
+  const drift = createDrift({ root, canvas, signal, camera, tool, state, thrust: 4.5, top: 9, ground: { up: orbit.up, pitch } });
+  drift.steer = createSlide(solid, BODY);
+  let knocked = 0, clock = 0, knocks = 0, ending = 0, edge = 0, aboard = 0, dawns = 0, night = false, idle = 0, followed = false;
+  const begin = () => {
+    aboard = dawns = idle = 0;
+    night = followed = false;
+    orbit.reset();
+    drift.at.set(...toolSpots.start);
+    drift.rest();
+    drift.v.set(-0.3, -0.25, -0.6);
+    drift.face(-5, -4, 0);
+  };
+  const hunt = createHunt({
+    root, state, scene, camera, signal, tool, name: '공구', make: tools(), reach: 3,
+    title: '공구 6개를 모두 되찾았습니다',
+    restart: () => {
+      knocks = ending = 0;
+      begin();
+    },
+    veiled: (from, to) => !inSight(solid, from, to),
+    spots: toolSpots,
+  });
+  begin();
+  tool('처음 위치', () => {
+    if (hunt.done) hunt.reset(), (knocks = ending = 0);
+    begin();
+  });
+  const coarse = matchMedia('(pointer:coarse)'), gaze = new T.Vector3();
+  /** Whoever watches the Sun with hands off would lose it below the screen as it sets. */
+  function follow(dt) {
+    idle = drift.hands || drift.looking ? 0 : idle + dt;
+    const { height, sinking, sun } = orbit;
+    if (!sinking || height > 0.7) followed = false;
+    else if (!followed && height > 0 && idle > IDLE && camera.getWorldDirection(gaze).dot(sun) > 0.8 && Math.abs(orbit.horizon(drift.at).project(camera).y) > 0.5) (followed = true), drift.settle();
+  }
+  /** What the sky is doing, told once the tools are back. */
+  function hours() {
+    const { height, sinking } = orbit, low = Math.abs(height) < 0.5;
+    if (height < -0.1) night = true;
+    else if (night && height > 0) (night = false), dawns++;
+    const soon = low && (sinking ? height > 0 : height < 0);
+    hunt.beacon = soon ? { at: orbit.horizon(drift.at), text: sinking ? '해 지는 쪽' : '해 뜨는 쪽' } : null;
+    if (sinking && Math.abs(height) < 0.1) return '해가 집니다.';
+    if (!sinking && low) return height < 0 ? '곧 해가 뜹니다.' : '해가 떴습니다. 정거장에서는 하루에 열여섯 번쯤 보는 일출입니다.';
+    if (height < 0) return '지구의 밤쪽을 지납니다.';
+    return dawns ? '정거장 어디든 자유롭게 둘러보세요.' : '공구를 모두 되찾았습니다. 이제 해가 지는 것을 보세요.';
+  }
+  root.querySelector('.voyage').classList.add('helmet');
   return {
     duration: 90,
+    hideTrack: true,
+    animating: true,
     record: () => crew[1],
+    back: () => hunt.open && !!(hunt.close() || true),
+    dispose: () => (shine.dispose(), light.shadow.dispose(), orbit.dispose()),
     update(p, t, dt) {
-      if (!state.playing) dt = 0;
-      if (!iss.visible) anchor.set(-2, -0.4, -2.8);
-      earth.rotation.y = p * 1.5;
-      clouds.rotation.y = p * 0.04;
-      camera.rotation.set(state.pitch, state.yaw, 0.055 * Math.sin(t * 0.26), 'YXZ');
-      const thrust = new T.Vector3(
-        Number(keys.has('d')) - Number(keys.has('a')),
-        0,
-        Number(keys.has('s')) - Number(keys.has('w')),
-      );
-      velocity.addScaledVector(thrust.applyQuaternion(camera.quaternion), dt * 1.65).clampLength(0, 2.6);
-      position.addScaledVector(velocity, dt);
-      const radial = position.clone().sub(anchor);
-      if (radial.length() > 15) {
-        position.copy(anchor).addScaledVector(radial.normalize(), 15);
-        velocity.addScaledVector(radial, -1.16 * Math.max(0, velocity.dot(radial)));
+      clock += dt;
+      aboard += dt;
+      drift.update(dt);
+      const hit = bump(solid, drift.at, drift.v, BODY);
+      if (hit > 0.4) {
+        if (knocked < 1.2) knocks++;
+        knocked = 2.2;
       }
-      if (position.z < 2.35) {
-        position.z = 2.35;
-        velocity.z = Math.abs(velocity.z) * 0.35;
+      knocked -= dt;
+      // The station is a small part of the sky: keep the walker within reach.
+      if (drift.at.length() > FAR) {
+        drift.at.setLength(FAR);
+        drift.v.multiplyScalar(-0.3);
+        edge = 3;
       }
-      camera.position.copy(position);
-      const endpoint = new T.Vector3(0.17, -0.18, -0.3).applyQuaternion(camera.quaternion).add(position);
-      const points = cable.geometry.attributes.position;
-      for (let i = 0; i < points.count; i++) {
-        const u = i / (points.count - 1),
-          point = anchor.clone().lerp(endpoint, u);
-        point.y -= Math.sin(Math.PI * u) * (15 - position.distanceTo(anchor)) * 0.3;
-        points.setXYZ(i, ...point.toArray());
-      }
-      points.needsUpdate = true;
+      camera.position.copy(drift.at);
+      camera.updateMatrixWorld();
+      edge -= dt;
+      const flowing = hunt.done || aboard > LINGER;
+      orbit.update(camera, dt, flowing);
+      if (flowing) follow(dt);
+      if (hunt.update(drift.at, clock, dt, drift.touched) && hunt.done) ending = 1.3;
+      if (ending > 0 && (ending -= dt) <= 0) hunt.finish(knocks ? ' · 부딪힘 ' + knocks + '번' : ' · 한 번도 부딪히지 않음');
+      const told = hunt.done ? hours() : '';
       info(
-        iss.visible ? 'ISS 외부 · 모형' : 'ISS · NASA VTAD',
-        '우주 유영',
-        '드래그로 둘러보고 WASD 또는 화살표를 눌러 추진하세요. 손을 떼면 관성으로 이동합니다.',
-        position.distanceTo(anchor).toFixed(1) + ' / 15 m',
+        'ISS 실물 크기 · NASA 모델' + (flowing ? ' · 시간 약 50배' : ''), '우주 유영',
+        knocked > 0 ? (coarse.matches ? '정거장에 부딪혔습니다. 정지를 누르면 멈춥니다.' : '정거장에 부딪혔습니다. X를 누르면 멈춥니다.')
+          : edge > 0 ? '정거장에서 더 멀리 갈 수 없습니다. 정거장 쪽으로 돌아오세요.'
+          : hunt.done ? told
+            : coarse.matches ? '떠내려간 공구 6개를 찾아보세요. 드래그로 방향을 돌립니다.'
+              : '떠내려간 공구 6개를 찾아보세요. WASD 이동 · Space 위 · C 아래 · Shift 가속 · X 정지 · Q E 기울이기 · R 수평 · 클릭하면 마우스 시선',
+        '공구 ' + hunt.found + '/6 · ' + drift.v.length().toFixed(1) + ' m/s',
       );
     },
   };

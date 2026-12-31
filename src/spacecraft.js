@@ -5,7 +5,7 @@ export async function spacecraft(name, signal) {
   const response = await fetch('./media/' + name + '.glb', { signal });
   if (!response.ok) throw Error('Missing spacecraft model');
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const { scene } = await loader.parseAsync(await response.arrayBuffer(), '');
+  const { scene, animations } = await loader.parseAsync(await response.arrayBuffer(), '');
   if (signal.aborted) {
     scene.traverse((obj) => {
       obj.geometry?.dispose();
@@ -14,5 +14,6 @@ export async function spacecraft(name, signal) {
     });
     signal.throwIfAborted();
   }
+  scene.animations = animations;
   return scene;
 }

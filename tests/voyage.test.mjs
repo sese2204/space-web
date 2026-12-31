@@ -38,14 +38,17 @@ test('each trip has a unique destination and activity type for progress links', 
     'system/hole',
     'system/voyager',
     'system/compare',
-    'venus/probe',
+    'venus/land',
+    'mercury/land',
+    'mars/land',
+    'moon/land',
   ]) {
     assert.ok(keys.has(route), route);
   }
 });
 
 test('the compressed spacecraft are self-contained GLB 2.0 files', () => {
-  for (const name of ['iss', 'voyager']) {
+  for (const name of ['iss', 'voyager', 'eagle', 'viking', 'rover', 'heli']) {
     const data = read(name + '.glb');
     assert.equal(data.toString('ascii', 0, 4), 'glTF');
     assert.equal(data.readUInt32LE(4), 2);
@@ -53,7 +56,7 @@ test('the compressed spacecraft are self-contained GLB 2.0 files', () => {
     const gltf = JSON.parse(data.toString('utf8', 20, 20 + data.readUInt32LE(12)));
     assert.ok(gltf.meshes.length);
     assert.ok(gltf.buffers.every((b) => !b.uri));
-    assert.ok(gltf.images.every((b) => !b.uri));
+    assert.ok((gltf.images || []).every((b) => !b.uri));
   }
 });
 

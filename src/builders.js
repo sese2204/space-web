@@ -36,13 +36,26 @@ function buildRing(THREE, loader, sRGB, cfg) {
   return mesh;
 }
 
-// Returns { group, mesh, clouds }. `group` carries axial tilt + any ring;
+// A night side seen up close keeps a trace of its own colour, strongest where it
+// faces the camera so that the globe stays round. No real light does this. Dark
+// moons get relatively more, and colours fade as they do to an eye at night.
+const nightFill = (fill) => (shader) => {
+  shader.uniforms.fill = fill;
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float fill;')
+    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' +
+      'float tone = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));\n' +
+      'totalEmissiveRadiance += mix(vec3(tone), diffuseColor.rgb, 0.6) / (tone + 0.25)\n' +
+      '  * fill * max(0.0, dot(normal, normalize(vViewPosition)));');
+};
+
+// Returns { group, mesh, clouds, fill }. `group` carries axial tilt + any ring;
 // callers set group.position and parent it.
 export function buildBody(THREE, loader, sRGB, body, sunDir) {
   const r = body.render;
   const group = new THREE.Group();
   if (r.tilt) group.rotation.z = r.tilt;
-  let mesh, clouds = null;
+  let mesh, clouds = null, fill = null;
 
   if (r.kind === 'earth') {
     const mat = new THREE.MeshPhongMaterial({
@@ -76,11 +89,16 @@ export function buildBody(THREE, loader, sRGB, body, sunDir) {
     if (r.tex.bump) { opts.bumpMap = loader.load(url(r.base, r.tex.bump)); opts.bumpScale = r.bumpScale || 0.05; }
     if (r.color != null) opts.color = r.color;
     mesh = new THREE.Mesh(new THREE.SphereGeometry(r.radius, 80, 80), new THREE.MeshPhongMaterial(opts));
-    // The Mars basemap runs from 0° to 360°, unlike the other maps.
+    fill = { value: 0 };
+    mesh.material.onBeforeCompile = nightFill(fill);
+    // Exposure for dark moons, which would sink into the night at one setting.
+    if (r.gain) mesh.material.color.setScalar(r.gain);
+    // Mars' basemap runs from 0° to 360°; Pluto is turned to show its heart, and
+    // some moons to show the side their real maps resolve best.
     if (r.mapCenter) mesh.rotation.y = THREE.MathUtils.degToRad(r.mapCenter);
     group.add(mesh);
   }
 
   if (r.ring) group.add(buildRing(THREE, loader, sRGB, r.ring));
-  return { group, mesh, clouds };
+  return { group, mesh, clouds, fill };
 }

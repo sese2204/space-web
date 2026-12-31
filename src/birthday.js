@@ -4,32 +4,33 @@ import { STARS_URL } from './config.js';
 import { createStreaks } from './streaks.js';
 import { birthMoment, birthStar, lifetime, lightMinutes, moonOn, wanderersOver, YEAR } from './starlight.js';
 import { neighbors } from './data/neighbors.js';
-import { caption, createFlow, createHeavens, createSun, direction, flare, starColor, turnTo, world } from './lightride.js';
+import { caption, createFlow, createHeavens, createSun, direction, flare, flyBy, starColor, turnTo, world } from './lightride.js';
 import { dateForm } from './birth-date.js';
 import { CARD, drawCard } from './birth-card.js';
 
 const TAU = Math.PI * 2;
+const MOON_GREY = 0.63;
 const LIGHT_YEAR = 5; // scene units between the named stars
 const korean = (ms) => {
   const d = new Date(ms + 9 * 3600000);
   return d.getUTCFullYear() + '년 ' + (d.getUTCMonth() + 1) + '월 ' + d.getUTCDate() + '일';
 };
 const mix = T.MathUtils.lerp;
-const span = (p, a, b) => clamp((p - a) / (b - a));
-
-// A fly-by: rush in from afar, linger near `hold`, then sweep past the camera.
-function flyBy(object, u, hold, exit) {
-  object.visible = u > 0 && u < 1;
-  const s = u * 2 - 1,
-    late = Math.max(0, s);
-  object.position.set(
-    hold[0] + exit[0] * late ** 2,
-    hold[1] + exit[1] * late ** 2,
-    s < 0 ? hold[2] + 0.9 * s - 74 * (-s) ** 3.2 : hold[2] + 0.9 * s + (exit[2] - hold[2]) * s ** 3,
-  );
+// How the 62 seconds are shared out: [seconds, scene progress]. The flight
+// between the stars is brisk; looking back and finding Earth takes its time.
+const DURATION = 62;
+const PACE = [[0, 0], [32.5, 0.565], [43.5, 0.835], [47, 0.893], [52.5, 0.948], [DURATION, 1]];
+function pace(p) {
+  const at = p * DURATION,
+    i = Math.max(1, PACE.findIndex(([seconds]) => at <= seconds)),
+    [from, a] = PACE[i - 1],
+    [to, b] = PACE[i];
+  return mix(a, b, span(at, from, to));
 }
+const span = (p, a, b) => clamp((p - a) / (b - a));
+const PATIENCE = 3; // seconds before a playing trip looks ahead again
 
-export async function build({ scene, camera, light, state, info, tool, seek, root, signal, renderer }) {
+export async function build({ scene, camera, light, state, info, tool, seek, root, signal, renderer, canvas }) {
   const response = await fetch(STARS_URL, { signal });
   const catalogue = await response.json();
   const unit = { value: 1 },
@@ -85,6 +86,8 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     nightSky,
     minutes,
     clock = 0,
+    arrived = 0, // seconds since Earth filled the telescope
+    held = null, // the trip left behind while another date is typed
     turns = new T.Quaternion();
 
   const card = document.createElement('div');
@@ -112,7 +115,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     const bearing = Math.atan2(moon.group.position.x, -moon.group.position.z) + T.MathUtils.degToRad(phase.angle);
     sun.set(Math.sin(bearing), 0.1, -Math.cos(bearing)).normalize();
     light.position.copy(sun).multiplyScalar(100);
-    ambient.intensity = 0.12 + 0.85 * (1 - phase.lit) ** 2;
+    lightMoon(1, 0.12);
     unit.value = CARD[1] / 900;
     renderer.setPixelRatio(1);
     renderer.setSize(...CARD, false);
@@ -127,6 +130,14 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     trip.update(state.p, 0, 0);
     renderer.render(scene, camera);
     return view;
+  }
+
+  // A thin moon only catches grazing light, so it is exposed longer. Earthshine
+  // brings out more of the dark side the thinner the crescent is.
+  function lightMoon(strength, base) {
+    const gain = 1 + 3.2 * (1 - phase.lit) * strength;
+    moon.mesh.material.color.setScalar(MOON_GREY * gain);
+    ambient.intensity = (base + 0.7 * (1 - phase.lit) ** 3 * strength) / gain;
   }
 
   let file,
@@ -166,6 +177,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     check: (value) => birthMoment(value, now),
     submit(ms) {
       birth = Math.min(ms, now);
+      held = null;
       star = birthStar(birth, now);
       phase = moonOn(ms);
       life = lifetime(birth, now);
@@ -189,6 +201,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
   picker.focus();
 
   const change = tool('생일 바꾸기', () => {
+    held = { birth, p: state.p };
     seek(0);
     birth = null;
     hideCard();
@@ -196,6 +209,20 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     picker.focus();
   });
   const reveal = tool('카드 만들기', showCard);
+
+  /** Escape closes the card, or returns from the date form to the trip behind it. */
+  function back() {
+    if (!card.hidden) {
+      hideCard();
+      return true;
+    }
+    if (!held) return false;
+    birth = held.birth;
+    seek(held.p);
+    held = null;
+    picker.form.hidden = true;
+    return true;
+  }
 
   /** Where the light of that day is now, relative to the chosen star. */
   function whereabouts() {
@@ -216,11 +243,29 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     return open;
   }
 
+  // After a look around, the view drifts back to what the ride is passing.
+  const fingers = new Set();
+  let idle = 0,
+    seen = [0, 0];
+  canvas.addEventListener('pointerdown', (e) => fingers.add(e.pointerId), { signal });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, (e) => fingers.delete(e.pointerId), { signal });
+  function faceAhead(dt) {
+    idle = fingers.size || !state.playing || state.yaw !== seen[0] || state.pitch !== seen[1] ? 0 : idle + dt;
+    if (idle > PATIENCE) {
+      const ease = Math.exp(-dt * 1.1 * Math.min(1, idle - PATIENCE));
+      state.yaw = Math.atan2(Math.sin(state.yaw), Math.cos(state.yaw)) * ease;
+      state.pitch *= ease;
+    }
+    seen = [state.yaw, state.pitch];
+  }
+
+  const lived = () => (life.days ? '태어난 지 ' + life.days + '일' : '오늘 태어난 날');
+
   function story(p, travelled) {
     if (birth === null) return info('실제 별 위치 · 비행은 연출', '내가 태어난 날의 우주', '그날 지구를 떠난 빛은 지금도 우주를 날고 있습니다. 그 빛에 올라타 보세요.', '');
     if (p < 0.13) {
       const k = 1 - (1 - span(p, 0, 0.12)) ** 3;
-      return info('시간을 되감는 중', k < 0.999 ? '그날로 돌아갑니다' : korean(birth), '지구는 그날부터 태양을 ' + life.laps.toFixed(1) + '바퀴 돌았습니다.', korean(now + (birth - now) * k));
+      return info('시간을 되감는 중', k < 0.999 ? '그날로 돌아갑니다' : korean(birth), life.days >= 365 ? '지구는 그날부터 태양을 ' + life.laps.toFixed(1) + '바퀴 돌았습니다.' : lived() + '입니다.', korean(now + (birth - now) * k));
     }
     if (p < 0.27) {
       const planets = nightSky.filter((s) => s.id !== 'Moon').map((s) => s.label);
@@ -231,14 +276,15 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
         korean(birth),
       );
     }
-    if (p < 0.42) return info('그날의 실제 거리 계산', '목성을 스쳐 갑니다', '당신이 태어난 날 지구를 떠난 빛은 ' + Math.round(minutes.jupiter) + '분 뒤 목성에 닿았습니다.', '출발 후 ' + Math.round(minutes.jupiter) + '분');
-    if (p < 0.565) return info('그날의 실제 거리 계산', '토성의 고리 위로', Math.floor(minutes.saturn / 60) + '시간 ' + Math.round(minutes.saturn % 60) + '분 뒤에는 토성을 지났습니다.', '출발 후 ' + Math.round(minutes.saturn) + '분');
+    const passed = (m) => now - birth > m * 60000;
+    if (p < 0.42) return info('그날의 실제 거리 계산', '목성을 스쳐 갑니다', '당신이 태어난 날 지구를 떠난 빛은 ' + Math.round(minutes.jupiter) + '분 뒤 목성에 ' + (passed(minutes.jupiter) ? '닿았습니다.' : '닿습니다.'), '출발 후 ' + Math.round(minutes.jupiter) + '분');
+    if (p < 0.565) return info('그날의 실제 거리 계산', '토성의 고리 위로', Math.floor(minutes.saturn / 60) + '시간 ' + Math.round(minutes.saturn % 60) + '분 뒤에는 토성을 ' + (passed(minutes.saturn) ? '지났습니다.' : '지납니다.'), '출발 후 ' + Math.round(minutes.saturn) + '분');
     if (p < 0.835) {
       const beyond = travelled > age;
       const last = neighbors.findLast((s) => s[0] <= Math.min(travelled, age));
       return info(
         '실제 별 위치와 거리 · 사이의 별은 연출',
-        '만 ' + Math.floor(Math.min(travelled, age)) + '살',
+        life.days >= 365 ? '만 ' + Math.floor(Math.min(travelled, age)) + '살' : lived(),
         beyond ? '그날의 빛은 지금 여기를 지나고 있습니다. 가장 가까운 이름 있는 별까지 조금 더 가 봅니다.'
           : last ? '그날의 빛이 ' + last[1] + '에 닿았습니다. 지구에서 ' + last[0].toFixed(1) + '광년입니다.'
             : '태양계를 벗어났습니다. 가장 가까운 별까지도 4년이 넘게 걸립니다.',
@@ -256,34 +302,38 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
   }
 
   const trip = {
-    duration: 58,
+    duration: DURATION,
     dispose: () => heavens.dispose(),
     animating: true,
     hideTrack: true,
     blocked: () => birth === null,
     reset: hideCard,
-    update(p, time, dt) {
+    play: hideCard,
+    back,
+    update(progress, time, dt) {
       const ready = birth !== null;
       if (!ready) {
-        p = state.p = 0;
+        progress = state.p = 0;
         state.playing = false;
       }
+      const p = pace(progress);
       trip.hideTrack = !ready;
       change.hidden = reveal.hidden = !ready;
       reveal.classList.toggle('primary', p > 0.985);
       clock += dt;
+      faceAhead(dt);
       unit.value = renderer.domElement.height / 900;
       const far = Math.max(1, 0.62 / camera.aspect); // step back on narrow screens
 
       // Look back at the end, then narrow the lens like a telescope.
-      const back = smooth(p, 0.893, 0.928),
+      const behind = smooth(p, 0.893, 0.928),
         zoom = smooth(p, 0.946, 0.985);
       camera.position.set(0, 0, 0);
       camera.rotation.order = 'YXZ';
       const sway = 1 - zoom;
       camera.rotation.set(
         clamp(state.pitch + Math.sin(clock * 0.31) * 0.006 * sway, -1.5, 1.5),
-        state.yaw + back * Math.PI + Math.sin(clock * 0.23) * 0.008 * sway,
+        state.yaw + behind * Math.PI + Math.sin(clock * 0.23) * 0.008 * sway,
         Math.sin(p * 21) * 0.045 * smooth(p, 0.05, 0.12) * (1 - smooth(p, 0.8, 0.9)),
       );
       const warp =
@@ -320,14 +370,14 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
       sun.set(Math.sin(azimuth) * Math.cos(height), Math.sin(height), -Math.cos(azimuth) * Math.cos(height));
       if (looking) sun.set(-0.62, 0.3, -0.72).normalize();
       light.position.copy(sun).multiplyScalar(100);
-      // Earthshine: the thinner the crescent, the more of the dark side shows.
-      const earthshine = ready ? (1 - phase.lit) ** 2 * smooth(p, 0.09, 0.13) * (1 - smooth(p, 0.26, 0.3)) : 0;
-      ambient.intensity = 0.09 + 0.85 * earthshine;
+      if (ready) lightMoon(smooth(p, 0.09, 0.13) * (1 - smooth(p, 0.26, 0.3)), 0.09);
 
       earth.group.visible = p < 0.2 || zoom > 0;
       if (looking) {
         earth.group.position.set(0, -0.08, Math.exp(mix(Math.log(900), Math.log(3.5 * Math.max(1, 0.8 / camera.aspect)), zoom)));
-        turnTo(earth.group, 30, 127 - (clock * 0.5) % 360, v.set(-0.1, 0.12, -1), over);
+        // Turns towards Korea on the way in, then only sways around it.
+        arrived = zoom < 1 ? 0 : arrived + dt;
+        turnTo(earth.group, 36, 127.5 + 26 * (1 - zoom) + 5 * Math.sin(arrived * 0.12), v.set(0, 0.04, -1), over);
       } else {
         const leave = smooth(p, 0.06, 0.2) ** 1.6;
         earth.group.position.set(0, -1.2 - leave * 2.4, -0.9 + leave * 5);
@@ -347,7 +397,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
       flow.visible = p > 0.53 && p < 0.93;
       flow.material.uniforms.travel.value = eased * 2300 + clock * 0.4;
       flow.material.uniforms.power.value = smooth(p, 0.54, 0.6) * (1 - 0.85 * smooth(p, 0.82, 0.86));
-      passing.visible = ready && p > 0.55 && back < 1;
+      passing.visible = ready && p > 0.55 && behind < 1;
       if (passing.visible)
         for (const g of guides) {
           const mesh = g.glow.mesh;
@@ -362,16 +412,16 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
         }
 
       const near = smooth(p, 0.7, 0.875);
-      goal.group.visible = beacon.mesh.visible = p > 0.53 && back < 1;
+      goal.group.visible = beacon.mesh.visible = p > 0.53 && behind < 1;
       goal.group.position.set(0.8 * Math.min(1, camera.aspect), -0.12, -Math.exp(mix(Math.log(900), Math.log(3.3 * far), near)));
       goal.time.value = clock;
       beacon.mesh.position.copy(goal.group.position);
       beacon.uniforms.size.value = 0.14 + 0.5 * near;
       beacon.uniforms.power.value = smooth(p, 0.54, 0.6) * (1 - smooth(near, 0.8, 0.97));
 
-      homeSun.mesh.visible = back > 0 && zoom < 1;
-      homeSun.uniforms.power.value = back * (1 - smooth(zoom, 0.1, 0.7));
-      homeMark.material.opacity = smooth(back, 0.6, 1) * (1 - smooth(zoom, 0, 0.3));
+      homeSun.mesh.visible = behind > 0 && zoom < 1;
+      homeSun.uniforms.power.value = behind * (1 - smooth(zoom, 0.1, 0.7));
+      homeMark.material.opacity = smooth(behind, 0.6, 1) * (1 - smooth(zoom, 0, 0.3));
       story(p, travelled);
     },
   };

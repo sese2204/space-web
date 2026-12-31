@@ -18,6 +18,12 @@ import { createTextureQueue } from './textures.js';
 import { longitude, orbitTrail } from './orbits.js';
 
 const DAY = 86400000;
+// How far past the end of the zoom, and for how long, before Earth lets go.
+const PUSH = { wheel: 300, pinch: 70, ms: 400, rest: 350 };
+const ZOOM_RATE = 1.1; // keyboard: e-folds per second
+const FLAT_NORMAL = 0x8080ff;
+const OPENING = { patience: 2600, hold: 350, seconds: 4.6 }; // ms, ms, s
+const NIGHT_FILL = 0.022; // how much of a globe's own colour its night keeps on a visit
 const UP = new THREE.Vector3(0, 1, 0);
 
 export function createScene(canvas, labelHost, { frame, start, intro, onSelectPoi, onSelectBody, onZoomOut, onDate, onArrive }) {
@@ -48,7 +54,9 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
   const pickables = []; // body meshes tagged with navIndex for click-to-fly
   const arms = {};      // planet id -> pivot at the sun
   const planets = [];   // { id, arm, group, parked, trail, sun }
+  const fills = [];     // night-side glow of each globe but Earth
   const satellites = []; // hidden in the compressed overview
+  const details = {};   // nav index -> sharper map, fetched on a close look
   let earthClouds = null, moon = null, sunTime;
 
   // Station definitions by nav index (0 = overview). Body stations resolve live.
@@ -67,14 +75,18 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
       scene.add(group);
       const pos = sunPos.clone().multiplyScalar(body.camera.factor);
       pos.y += 26;
-      stationDefs[navIndex] = { fixed: { pos, look: sunPos.clone(), min: body.camera.min, max: body.camera.max } };
+      stationDefs[navIndex] = { fixed: { pos, look: sunPos.clone(), radius: r.radius, min: body.camera.min, max: body.camera.max } };
     } else {
       const home = r.parent || (body.id === 'moon' ? 'earth' : body.id);
       const sun = arms[home]?.userData.sun || new THREE.Vector3(-1, 0, 0);
-      const built = buildBody(THREE, textures.group(body.id), sRGB, body, sun);
+      const built = buildBody(THREE, textures.group(body.id, { lazy: !!r.parent, first: r.first }), sRGB, body, sun);
       group = built.group; mesh = built.mesh;
       group.position.fromArray(r.position);
+      if (r.tone) textures.hold(mesh.material.map, r.tone);
+      if (mesh.material.normalMap) textures.hold(mesh.material.normalMap, FLAT_NORMAL);
       if (built.clouds) earthClouds = built.clouds;
+      if (built.fill) fills.push({ navIndex, fill: built.fill });
+      if (r.detail) details[navIndex] = { ...r.detail, mesh, usual: Math.hypot(...body.camera.offset) };
       let arm = arms[home];
       if (r.parent) {
         groupsById[r.parent].add(group);
@@ -98,10 +110,8 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
       if (offset.x >= 0) offset.applyAxisAngle(UP, -0.5);
       // Night side, slightly above and in front: see camera.js.
       const approach = new THREE.Vector3(5, 1.6, 4.2).multiplyScalar(r.radius);
-      stationDefs[navIndex] = { group, arm, offset, approach, min: body.camera.min, max: body.camera.max };
+      stationDefs[navIndex] = { group, arm, offset, approach, radius: r.radius, min: body.camera.min, max: body.camera.max };
     }
-    // Frame the Amazon, Apollo 11 and Jezero on the first approach.
-    if (r.longitudeOffset) group.rotation.y = THREE.MathUtils.degToRad(r.longitudeOffset);
     groupsById[body.id] = group;
 
     // Meshes only; moons attach to their parent group later in the loop, so
@@ -111,13 +121,16 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
     });
 
     const spinTarget = r.kind === 'sun' ? group : (body.pois ? group : (mesh || group));
-    if (r.spin) spinners.push({ obj: spinTarget, spin: r.spin });
+    // Frame the Amazon, Apollo 11, Jezero and the Great Red Spot on arrival.
+    if (r.longitudeOffset) spinTarget.rotation.y += THREE.MathUtils.degToRad(r.longitudeOffset);
+    if (r.spin) spinners.push({ obj: spinTarget, spin: r.spin, navIndex, face: spinTarget.rotation.y });
     placed.push({ body, group });
   });
 
   // --- date and overview layout ---
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let date = Date.now(), shownDay;
+  let date = Date.now(), dateFrom = date, shownDay;
+  let running = !still, homing = false; // the overview's clock; on its way to today
   let map = start === 0 ? 1 : 0, mapFrom = map; // 0 = parked at a body, 1 = overview
   let enlarge = 1;
   let home = null; // planet whose neighbourhood we are in; null in the overview
@@ -164,7 +177,7 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
     if (d.fixed) return d.fixed;
     const look = d.group.getWorldPosition(new THREE.Vector3());
     const pos = d.offset.clone().applyAxisAngle(UP, d.arm.rotation.y).add(look);
-    return { pos, look, min: d.min, max: d.max };
+    return { pos, look, radius: d.radius, min: d.min, max: d.max };
   }
   const approachTo = (i) => {
     const d = stationDefs[i];
@@ -188,22 +201,63 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
 
   let targetStation = start;
   const earthIndex = 1 + BODIES.findIndex(b => b.id === 'earth');
-  function continueOut() {
-    if (targetStation === earthIndex && !camCtl.isFlying() &&
-        controls.getDistance() >= .999*controls.maxDistance) onZoomOut?.();
+  // Leaving Earth takes a deliberate push past the end, never a stray tick.
+  let push = null, returning = false;
+  function continueOut(amount, needed) {
+    const now = performance.now();
+    if (amount <= 0 || targetStation !== earthIndex || camCtl.isFlying() ||
+        controls.getDistance() < .999*controls.maxDistance) { push = null; return; }
+    if (!push || now - push.last > PUSH.rest) push = { began: now, sum: 0 };
+    push.last = now;
+    push.sum += amount;
+    if (push.sum < needed || now - push.began < PUSH.ms) return;
+    push = null;
+    returning = true;
+    // The globe's orientation and its sunlight as the camera sees them.
+    const eye = camera.getWorldQuaternion(new THREE.Quaternion()).invert(), earth = groupsById.earth;
+    const turn = eye.clone().multiply(earth.getWorldQuaternion(new THREE.Quaternion()));
+    const sun = sunPos.clone().sub(earth.getWorldPosition(new THREE.Vector3())).normalize().applyQuaternion(eye);
+    const centre = earth.getWorldPosition(new THREE.Vector3()), box = canvas.getBoundingClientRect();
+    const radius = BODIES[earthIndex - 1].render.radius / camera.position.distanceTo(centre);
+    const size = radius / Math.sqrt(1 - radius * radius) * box.height / 2 * camera.projectionMatrix.elements[5];
+    centre.project(camera);
+    // Where it stands on the page, in pixels, and how large.
+    const at = [box.left + (centre.x + 1) * box.width / 2, box.top + (1 - centre.y) * box.height / 2, size];
+    onZoomOut?.({ turn: turn.toArray(), sun: sun.toArray(), at });
   }
   canvas.addEventListener('wheel', e => {
-    if (e.deltaY > 0 && !e.ctrlKey) continueOut();
+    if (!e.ctrlKey) continueOut(e.deltaY * (e.deltaMode ? 16 : 1), PUSH.wheel);
   }, { passive:true });
   let previousSpan;
   canvas.addEventListener('touchmove', e => {
     const [a,b] = e.touches;
     if (e.touches.length !== 2) return;
     const span = Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
-    if (span < previousSpan) continueOut();
+    if (previousSpan) continueOut(previousSpan - span, PUSH.pinch);
     previousSpan = span;
   }, { passive:true });
   canvas.addEventListener('touchend', () => { previousSpan = undefined; });
+  // Arrow keys turn the globe and + / - zoom, wherever the focus is.
+  const keys = new Set(), steer = [0, 0, 0];
+  const keyMoves = { ArrowLeft: [-1, 0, 0], ArrowRight: [1, 0, 0], ArrowUp: [0, 1, 0], ArrowDown: [0, -1, 0],
+    Equal: [0, 0, -1], NumpadAdd: [0, 0, -1], Minus: [0, 0, 1], NumpadSubtract: [0, 0, 1] };
+  window.addEventListener('keydown', e => {
+    if (paused || !keyMoves[e.code] || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    keys.add(e.code);
+  });
+  window.addEventListener('keyup', e => keys.delete(e.code));
+  window.addEventListener('blur', () => keys.clear());
+  function steerWithKeys(frames) {
+    const held = [0, 1, 2].map(n => [...keys].reduce((sum, key) => sum + keyMoves[key][n], 0));
+    const ease = still ? 1 : 1 - Math.exp(-.16 * frames);
+    held.forEach((v, n) => { steer[n] += (v - steer[n]) * ease; });
+    if (Math.hypot(...steer) < .002) return;
+    const dt = frames / 60;
+    const rate = camCtl.keyTurn() * dt;
+    camCtl.turn(steer[0] * rate, steer[1] * rate, Math.exp(steer[2] * ZOOM_RATE * dt));
+  }
+
   const markers = createMarkers(THREE, labelHost, placed, onSelectPoi, onSelectBody);
 
   // --- click-to-fly: pick a body directly in the 3D view ---
@@ -251,13 +305,13 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
 
   const tmp = new THREE.Vector2();
   let raf = 0;
-  let last = 0, paused = false;
-  let overviewRatio, baseTan = 0;
+  let last = 0, paused = false, opening = false;
+  let overviewRatio, baseTan = 0, clear = { left: 0, right: 0, top: 0, bottom: 0 };
   function frameCamera() {
     // The canvas is full bleed. Point the optical axis into the clear space
     // between navigation and actions, keeping pointer/ray coordinates intact.
     const w = window.innerWidth, h = window.innerHeight;
-    const rect = frame.getBoundingClientRect();
+    const rect = clear = frame.getBoundingClientRect();
     const extent = Math.max(1, Math.min(rect.width, rect.height));
     const ratio = fitRatio();
     // Planets keep a tappable size on narrow screens.
@@ -285,23 +339,78 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
     mapFrom = map;
     for (const p of planets) p.from = p.presence;
     home = homeOf(navIndex);
+    dateFrom = date;
+    homing = false;
+    if (still) {
+      // Without a flight no frame would lay out the new neighbourhood.
+      date = Date.now();
+      map = navIndex === 0 ? 1 : 0;
+      layout();
+      wasFlying = true;
+    }
     camCtl.flyTo(() => resolveStation(navIndex), { approach: approachTo(navIndex), ...options });
+  }
+  // A globe that has been spinning unseen turns its best side back to the
+  // visitor on the way in, and lands exactly on it.
+  let facing = null;
+  function face(navIndex) {
+    const spinner = spinners.find((s) => s.navIndex === navIndex);
+    if (!spinner) return;
+    const gap = spinner.face - spinner.obj.rotation.y;
+    facing = { spinner, gap: Math.atan2(Math.sin(gap), Math.cos(gap)), done: 0 };
+  }
+  function spin(frames) {
+    if (facing) {
+      const { spinner, gap, done } = facing, now = camCtl.progress();
+      spinner.obj.rotation.y += gap * (now - done);
+      facing.done = now;
+    }
+    // A globe under the finger waits, or its ground would slide away.
+    if (!camCtl.isHeld()) for (const s of spinners) if (s !== facing?.spinner) s.obj.rotation.y += s.spin * frames;
+    if (facing && !camCtl.isFlying()) facing = null;
   }
   let wasFlying = false;
   function advance(frames) {
     const target = targetStation === 0 ? 1 : 0;
     if (map !== target || camCtl.isFlying() || wasFlying) {
+      // Every journey ends today, however far the overview's clock had run.
+      date = THREE.MathUtils.lerp(dateFrom, Date.now(), camCtl.progress());
       map = camCtl.isFlying() ? THREE.MathUtils.lerp(mapFrom, target, camCtl.progress()) : target;
       layout();
-    } else if (map === 1 && !still && !camCtl.isFlying()) {
+    } else if (map === 1 && homing) {
+      const gap = Date.now() - date;
+      date += still ? gap : gap * (1 - Math.exp(-.09 * frames));
+      homing = Math.abs(gap) > DAY / 50;
+      layout();
+    } else if (map === 1 && running) {
       date += frames / 60 * DAY; // one day per second
       layout();
     }
     const day = targetStation === 0 ? Math.floor(date / DAY) : null;
     if (day !== shownDay) { shownDay = day; onDate?.(day === null ? null : date); }
     const flying = camCtl.isFlying();
-    if (wasFlying && !flying) onArrive?.();
+    if (wasFlying && !flying) { onArrive?.(); spread(); }
     wasFlying = flying;
+  }
+
+  // Close up, the everyday map turns to blur. Fetch the sharper one just then.
+  function sharpen() {
+    const detail = details[targetStation];
+    if (!detail || detail.asked || camCtl.isFlying() || controls.getDistance() > detail.usual * .72) return;
+    detail.asked = true;
+    const queue = textures.group('detail/' + detail.map, { lazy: true });
+    const map = sRGB(queue.load(new URL('../media/maps/' + detail.map, import.meta.url).href));
+    map.anisotropy = 4;
+    if (detail.shift) { map.wrapS = THREE.RepeatWrapping; map.offset.x = detail.shift; }
+    textures.start('detail/' + detail.map).then(() => {
+      if (!map.image) return;
+      const { material } = detail.mesh, old = material.map;
+      material.map = map;
+      // Match the everyday map's colour and relief so the swap reads as focus.
+      if (detail.tint) material.color.setRGB(...detail.tint);
+      if (detail.bump) material.bumpScale = detail.bump;
+      old.dispose();
+    });
   }
 
   const tick = (now = performance.now()) => {
@@ -316,27 +425,43 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
         frameCamera();
       }
     }
+    steerWithKeys(frames);
     camCtl.update(frames);
     advance(frames);
-    for (let i = 0; i < spinners.length; i++) spinners[i].obj.rotation.y += spinners[i].spin * frames;
-    if (earthClouds) earthClouds.rotation.y += 0.00022 * frames;
+    sharpen();
+    spin(frames);
+    if (earthClouds) {
+      earthClouds.rotation.y += 0.00022 * frames;
+      // The cloud map is coarse, so it thins out before its grain shows.
+      const { usual } = details[earthIndex];
+      earthClouds.material.opacity = targetStation === earthIndex
+        ? THREE.MathUtils.lerp(.4, .85, THREE.MathUtils.smoothstep(controls.getDistance(), usual * .55, usual * .9)) : .85;
+    }
     sunTime.value += frames / 60;
+    // Only the globe being visited, and only on arrival: the way in past its
+    // night side stays a thin crescent.
+    for (const { navIndex, fill } of fills) {
+      const goal = navIndex === targetStation && !camCtl.isFlying() ? NIGHT_FILL : 0;
+      fill.value += (goal - fill.value) * (still ? 1 : 1 - Math.exp(-.04 * frames));
+    }
     const warp = camCtl.warp();
     lens(warp);
     sky.update(camera);
     streaks.update(camera, camCtl.heading, warp, frames);
     camera.updateMatrixWorld();
-    markers.update(camera, targetStation, camCtl.isFlying(), w, h);
+    markers.update(camera, targetStation, opening || camCtl.isFlying(), w, h, clear);
     renderer.render(scene, camera);
   };
 
-  // Load what is on screen first; the remaining planets follow in turn.
-  const startId = BODIES[start - 1]?.id;
-  const first = start ? Promise.all([textures.start(startId), textures.start('sky')]) : textures.startAll();
-  first.then(() => textures.trickle());
-
+  // Only the place in view is fetched at first. The rest follows once the camera
+  // has landed, unless a trip needs the line or the visitor is saving data.
+  const loadAround = (navIndex) => Promise.all([...new Set([homeOf(navIndex), BODIES[navIndex - 1].id])].map(textures.start));
+  const loadMoons = (navIndex) => Promise.all(BODIES.filter((b) => homeOf(b.navIndex) === homeOf(navIndex)).map((b) => textures.start(b.id)));
+  const spread = () => navigator.connection?.saveData || textures.trickle(() => !paused && !opening && !camCtl.isFlying());
   // Opening shot: hold on the night side, then cross into daylight.
-  let opening = !!intro && start !== 0 && !still;
+  opening = !!intro && start !== 0 && !still;
+  const first = start ? textures.glimpse(BODIES[start - 1].id) : textures.startAll();
+  first.then(() => start && loadAround(start)).then(() => textures.start('sky')).then(() => start && loadMoons(start)).then(spread);
   if (opening) {
     const S = resolveStation(start);
     const R = BODIES[start - 1].render.radius;
@@ -346,9 +471,9 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
     const begin = () => {
       if (!opening) return;
       opening = false;
-      travel(start, { seconds: 4.6 });
+      travel(start, { seconds: OPENING.seconds });
     };
-    Promise.race([first, new Promise((done) => setTimeout(done, 2600))]).then(() => setTimeout(begin, 350));
+    Promise.race([first, new Promise((done) => setTimeout(done, OPENING.patience))]).then(() => setTimeout(begin, OPENING.hold));
   } else onArrive?.();
   tick();
 
@@ -356,14 +481,29 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
     flyTo(navIndex) {
       opening = false;
       if (navIndex === 0) textures.startAll();
-      else textures.start(BODIES[navIndex - 1].id);
+      else loadAround(navIndex).then(() => loadMoons(navIndex));
       travel(navIndex);
+      face(navIndex);
     },
+    /** Back to the usual view of the place we are already at. */
+    recenter() {
+      if (opening || camCtl.isFlying()) return;
+      travel(targetStation, { swing: true, approach: null, seconds: 1.1 });
+    },
+    setRunning(value) { running = value; homing = false; },
+    today() { homing = true; },
     setPaused(value) {
       if (paused === value) return;
       paused = value;
+      keys.clear();
+      // Coming back from the zoom out, close in again so that the next small
+      // scroll has somewhere to go.
+      if (!paused && returning) {
+        returning = false;
+        travel(targetStation, { swing: true, approach: null, seconds: 1.4 });
+      }
       if (paused) cancelAnimationFrame(raf);
-      else { last = 0; tick(); }
+      else { last = 0; tick(); spread(); }
     },
     dispose() { resize.disconnect(); cancelAnimationFrame(raf); controls.dispose(); renderer.dispose(); },
   };

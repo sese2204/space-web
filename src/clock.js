@@ -4,11 +4,21 @@ import { Body, Equator, GeoVector, HelioVector, Horizon, MoonPhase, NextGlobalSo
   SearchLocalSolarEclipse, SearchLunarEclipse, SiderealTime } from './vendor/astronomy.mjs';
 
 export const DAY = 86400000;
-export const RANGE = [Date.UTC(1900, 0, 1), Date.UTC(2100, 11, 31)];
+export const KST = 9 * 3600000;
+/** 1900 up to the last moment of 2100 in Korea. */
+export const RANGE = [Date.UTC(1900, 0, 1), Date.UTC(2101, 0, 1) - KST - 1];
+/** Midnight in Korea at the start of the day holding this moment. */
+export const dayStart = (ms) => Math.floor((ms + KST) / DAY) * DAY - KST;
+/** Noon in Korea on a yyyy-mm-dd date, or NaN when the calendar has no such day. */
+export function noon(value) {
+  const at = Date.parse(value + 'T03:00:00Z');
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === value ? at : NaN;
+}
 const AU = 149597870.7;
 const rotation = Rotation_EQJ_ECL();
 const typeName = { total: '개기', partial: '부분', annular: '금환', penumbral: '반영' };
 const deg = Math.PI / 180;
+const SUNRISE = -0.833; // degrees, with the air bending its light over the horizon
 
 export const seoul = { name: '서울', lat: 37.57, lon: 126.98 };
 /** The next total solar eclipse on the Korean peninsula, seen from its southern edge. */
@@ -46,18 +56,80 @@ const observer = ({ lat, lon }) => new Observer(lat, lon, 20);
 export function localEclipse(peak, place) {
   const found = SearchLocalSolarEclipse(new Date(peak - DAY), observer(place));
   const at = found.peak.time.date.getTime();
-  if (Math.abs(at - peak) > DAY / 2 || found.peak.altitude < 0) return null;
-  return { kind: found.kind, peak: at, covered: found.obscuration, altitude: found.peak.altitude };
+  if (Math.abs(at - peak) > DAY / 2) {
+    // The search passes over an eclipse that begins and ends in the dark, as
+    // near a pole in winter, where the sun only grazes the horizon at its height.
+    const { covered, altitude } = solarView(peak, place);
+    return covered && altitude > SUNRISE ? { kind: covered === 1 ? 'total' : 'partial', peak, covered, altitude, total: 0 } : null;
+  }
+  if (found.peak.altitude < 0) return null;
+  const total = found.kind === 'total' ? (found.total_end.time.date - found.total_begin.time.date) / 2 : 0;
+  return { kind: found.kind, peak: at, covered: found.obscuration, altitude: found.peak.altitude, total };
+}
+/** Milliseconds from the deepest moment at u (-1..1) of the way through a solar
+ * eclipse. Time slows in the middle, and again as totality (`total` long on
+ * either side) begins and ends, where the last light goes within seconds. */
+export function solarPace(u, total = 0) {
+  const a = Math.abs(u),
+    half = 78 * 60000;
+  if (!total) return Math.sign(u) * a ** 2.5 * half;
+  const edge = 0.26,
+    slow = Math.min(120000, total / edge / 2),
+    x = a - edge,
+    rest = x < 0 ? (total - slow * edge) * (x / edge) ** 3 : (half - total - slow * (1 - edge)) * (x / (1 - edge)) ** 2.5;
+  return Math.sign(u) * (total + slow * x + rest);
 }
 /** The next solar eclipse that Seoul can see at its greatest. */
 export function nextOver(place, ms) {
-  let from = ms;
+  // As above, the new moon can come shortly before the greatest eclipse.
+  let from = ms - DAY;
   for (let i = 0; i < 40; i++) {
     const found = SearchLocalSolarEclipse(new Date(from), observer(place));
     const peak = found.peak.time.date.getTime();
     if (peak >= ms && found.peak.altitude > 0) return { lunar: false, kind: found.kind, label: typeName[found.kind] + '일식', peak, covered: found.obscuration };
     from = peak + DAY;
   }
+}
+
+/** The next lunar eclipse that visibly darkens the moon. */
+export function nextUmbral(ms) {
+  let found = SearchLunarEclipse(new Date(ms - DAY));
+  while (found.kind === 'penumbral' || found.peak.date.getTime() < ms) found = NextLunarEclipse(found.peak);
+  return describe(found, true);
+}
+
+const rank = (e) => (e.past ? 3 : e.kind === 'penumbral' ? 2 : e.star ? 0 : 1);
+/** Eclipses worth visiting from this day on. One earlier the same day still
+ * counts, and the Goseong eclipse stays on the list after it has passed. */
+export function sightings(ms) {
+  const from = dayStart(ms),
+    list = eclipses(from),
+    past = homecoming.peak < from,
+    goseong = (e) => Math.abs(e.peak - homecoming.peak) < DAY;
+  // Goseong has a card of its own, so the other cards look past it.
+  if (goseong(list[0])) list[0] = eclipses(homecoming.peak + DAY)[0];
+  let over = nextOver(seoul, from);
+  if (over && goseong(over)) over = nextOver(seoul, homecoming.peak + DAY);
+  if (list[1].kind === 'penumbral') list.push(nextUmbral(from));
+  if (over) {
+    const same = list.find((e) => !e.lunar && Math.abs(e.peak - over.peak) < DAY);
+    if (same) same.note = '서울에서도 보임';
+    else list.push({ ...over, note: '서울에서 보임' });
+  }
+  const star = { lunar: false, kind: 'total', label: '개기일식', peak: homecoming.peak, star: true, past, note: past ? '강원 고성 다시 보기' : '강원 고성에서 보임' };
+  return [...list.filter((e) => e.peak <= RANGE[1]), star].sort((a, b) => rank(a) - rank(b) || a.peak - b.peak);
+}
+
+/** Where a yyyymmdd link leads, with a line to show when it is not that day. */
+export function dateLink(text, now) {
+  if (!/^\d{8}$/.test(text)) return { ms: now, notice: '' };
+  const parts = [text.slice(0, 4), text.slice(4, 6), text.slice(6)],
+    asked = +parts[0] + '년 ' + +parts[1] + '월 ' + +parts[2] + '일',
+    at = noon(parts.join('-'));
+  if (Number.isNaN(at)) return { ms: now, notice: '링크의 ' + asked + '은 없는 날짜라 오늘로 열었습니다.' };
+  if (at < RANGE[0]) return { ms: RANGE[0], notice: asked + '은 갈 수 없어 1900년 1월 1일로 열었습니다.' };
+  if (at > RANGE[1]) return { ms: noon('2100-12-31'), notice: asked + '은 갈 수 없어 2100년 12월 31일로 열었습니다.' };
+  return { ms: at, notice: '' };
 }
 
 /** The point on Earth nearest the axis of the moon's shadow. */

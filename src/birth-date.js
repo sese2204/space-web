@@ -9,6 +9,20 @@ const fields = [
 export const joinDate = (year, month, day) =>
   [year, month.padStart(2, '0'), day.padStart(2, '0')].join('-');
 
+/** Why a typed date cannot be used, and which field to fix. Null when it exists. */
+export function dateFault(year, month, day) {
+  if (year.length !== 4) return { field: 0, text: '연도를 네 자리로 입력해 주세요.' };
+  if (!month) return { field: 1, text: '몇 월인지 입력해 주세요.' };
+  if (+month < 1 || +month > 12) return { field: 1, text: '월은 1부터 12까지 입력해 주세요.' };
+  if (!day) return { field: 2, text: '며칠인지 입력해 주세요.' };
+  if (+day < 1) return { field: 2, text: '일은 1부터 입력해 주세요.' };
+  if (+day > new Date(Date.UTC(+year, +month, 0)).getUTCDate())
+    return { field: 2, text: +year + '년 ' + +month + '월에는 ' + +day + '일이 없습니다.' };
+  return null;
+}
+
+const today = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+
 export function dateForm({
   check,
   submit,
@@ -18,7 +32,7 @@ export function dateForm({
   hints = ['1995', '03', '12'],
   note: quiet = '입력한 날짜는 저장하거나 전송하지 않습니다.',
   wrong = '1905년부터 오늘까지의 날짜를 입력해 주세요.',
-  tail = '이었습니다.',
+  tail,
 }) {
   const form = document.createElement('form');
   form.className = 'birth-form';
@@ -35,13 +49,20 @@ export function dateForm({
   const inputs = [...form.querySelectorAll('input')],
     status = form.querySelector('p');
   status.textContent = quiet;
-  const value = () => (inputs[0].value.length === 4 && inputs[1].value && inputs[2].value ? joinDate(...inputs.map((i) => i.value)) : '');
+  const value = () => (inputs[0].value.length === 4 && inputs[1].value && inputs[2].value ? joinDate(...parts()) : '');
+  const parts = () => inputs.map((i) => i.value);
+  // A real date outside the allowed years points at the year, otherwise the month.
+  const fault = () => dateFault(...parts()) ?? { field: +inputs[0].value >= years[0] && +inputs[0].value <= years[1] ? 1 : 0, text: wrong };
+  // No further digit could belong in this field.
+  const full = (i) => inputs[i].value.length === inputs[i].maxLength || (i > 0 && +inputs[i].value > (i === 1 ? 1 : 3));
   const refresh = () => {
     const ms = check(value());
     form.classList.toggle('ready', ms !== null);
-    status.classList.remove('wrong');
-    status.textContent =
-      ms === null ? quiet : new Date(ms).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', weekday: 'long' }) + tail + ' ' + quiet;
+    const mistaken = ms === null && inputs.every((_, i) => full(i));
+    status.classList.toggle('wrong', mistaken);
+    if (ms === null) return void (status.textContent = mistaken ? fault().text : quiet);
+    const ending = tail ?? (value() === today() ? '입니다.' : '이었습니다.');
+    status.textContent = new Date(ms).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', weekday: 'long' }) + ending + ' ' + quiet;
   };
   const fill = (digits) => {
     inputs[0].value = digits.slice(0, 4);
@@ -65,9 +86,7 @@ export function dateForm({
     });
     input.oninput = () => {
       input.value = input.value.replace(/\D/g, '');
-      // Move on once no further digit could belong here.
-      const full = input.value.length === input.maxLength || (i && +input.value > (i === 1 ? 1 : 3));
-      if (full && inputs[i + 1]) inputs[i + 1].focus();
+      if (full(i) && inputs[i + 1]) inputs[i + 1].focus();
       refresh();
     };
     input.onkeydown = (e) => {
@@ -83,8 +102,8 @@ export function dateForm({
       }
     };
     input.onpaste = (e) => {
-      const parts = e.clipboardData.getData('text').match(/\d+/g) || [];
-      const digits = parts.length === 3 ? joinDate(...parts).replace(/\D/g, '') : parts.join('');
+      const pasted = e.clipboardData.getData('text').match(/\d+/g) || [];
+      const digits = pasted.length === 3 ? joinDate(...pasted).replace(/\D/g, '') : pasted.join('');
       if (digits.length !== 8) return;
       e.preventDefault();
       fill(digits);
@@ -98,8 +117,9 @@ export function dateForm({
       return submit(ms);
     }
     status.classList.add('wrong');
-    status.textContent = wrong;
-    (inputs.find((i) => !i.value) || inputs[0]).focus();
+    const { field, text } = fault();
+    status.textContent = text;
+    inputs[field].focus();
   };
   return {
     form,

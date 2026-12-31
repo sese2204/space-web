@@ -38,15 +38,15 @@ const photos = Object.fromEntries(Object.entries(observations).map(([id, records
   [id, records.filter(r => r.kind === 'photo')]));
 
 const weather = {
-  sun:['태양 홍염','태양 가장자리의 플라스마','GSFC_20171208_Archive_e001507'],
-  earth:['오로라의 밤','번개와 궤도 일출','iss040e124583'],
+  sun:['태양 홍염','태양 가장자리의 플라스마','weather-sun'],
+  earth:['오로라의 밤','번개와 궤도 일출','weather-earth'],
   mars:['푸른 일몰','해 둘레에 번지는 푸른빛','weather-mars'],
-  moon:['지구돋이','달 궤도에서 본 지구','as08-14-2383'],
+  moon:['지구돋이','달 궤도에서 본 지구','weather-moon'],
   jupiter:['대적점 비행','보이저 사진 속 소용돌이','weather-jupiter'],
   saturn:['북극의 육각형','카시니 사진 속 제트류','weather-saturn'],
   titan:['메테인 비','안개 속 호수','weather-titan'],
-  enceladus:['얼음 분수','남극의 분출 기둥','PIA11136'],
-  io:['화산 분출','빛나는 분연주','PIA02592'],
+  enceladus:['얼음 분수','남극의 분출 기둥','weather-enceladus'],
+  io:['화산 분출','빛나는 분연주','weather-io'],
   neptune:['폭풍 속으로','보이저 사진 속 대흑점','weather-neptune'],
 };
 
@@ -67,8 +67,8 @@ export function activitiesFor(id) {
   if (mars || id === 'moon') {
     const view = mars ? observations.mars.find(r => r.kind === 'panorama') : windows.moon[0];
     items.push({
-      type: 'surface', title: '지표 탐험', note: mars ? '예제로 분화구 · 3D' : '고요의 바다 · 3D',
-      site: id, view, cover: id + '-terrain',
+      type: 'land', title: mars ? '화성 자유 탐험' : '달 착륙과 산책', note: mars ? '착륙선 · 로버 · 헬리콥터' : '직접 착륙 · 저중력 점프',
+      site: id, view, cover: 'land-' + id,
     });
     if (mars) {
       const clip = observations.mars.find(r => r.kind === 'video');
@@ -82,8 +82,11 @@ export function activitiesFor(id) {
     const [title,note,cover] = weather[id];
     items.push({type:'weather',site:id,title,note,cover});
   }
-  if (['venus','mercury','mars'].includes(id)) {
-    items.push({type:'probe',site:id,title:'탐사선 내구 시험',note:'장비 선택 · 모의 실험',cover: 'probe'});
+  if (id === 'venus' || id === 'mercury') {
+    items.push({type:'land',site:id,title:'직접 착륙하기',note:id === 'venus' ? '464 °C · 버틸 시간 5분' : '대기 없는 하강',cover:'land-'+id});
+  }
+  if (id === 'pluto' || id === 'uranus') {
+    items.push({type:'flyby',site:id,title:id === 'pluto' ? '명왕성 스쳐 가기' : '고리 곁을 지나',note:id === 'pluto' ? '하트에서 푸른 안개까지' : '보이저 2호의 길 · 역광의 고리',cover:'flyby-'+id});
   }
   if (windows[id]) items.push({
     title: id === 'earth' ? '우주정거장 창밖' : '달 착륙선 창밖',
@@ -99,23 +102,52 @@ export function activitiesFor(id) {
   return items;
 }
 
-export function createExplorer(root, onView) {
-  const archive = createArchive(root, onView);
+/** The type and starting point named by an address such as `weather/300`. */
+export function tripStart(trip) {
+  const [type, at] = trip.split('/');
+  return { type, start: at === undefined ? undefined : at.length === 8 ? at : +at / 1000 };
+}
+
+/** Names an open trip by its planet, type and starting point. */
+export const tripKey = ({ station, trip }) => (trip ? station + '/' + trip : null);
+
+/** The album a photo is opened in, looking near `station` first. */
+export function findPhoto(station, id) {
+  const wanted = id.toLowerCase();
+  const near = activitiesFor(station === 'system' ? undefined : station);
+  const albums = [near, activitiesFor(), ...Object.keys(observations).map(activitiesFor)].flat().filter(a => a.records);
+  for (const { records, followUp } of albums) {
+    const list = followUp ? [...records, followUp] : records;
+    const index = list.findIndex(r => r.id.toLowerCase() === wanted);
+    if (index >= 0) return { list, index };
+  }
+}
+
+// Their sky is painted once into graphics memory, so it does not come back with
+// a restored context. Both can be reopened where they stood; trips that would
+// lose someone's progress carry on without it instead.
+const repainted = ['hole', 'scale'];
+
+export function createExplorer(root, onView, onChange) {
+  const archive = createArchive(root, onView, onChange);
   const dialog = root.querySelector('.explore');
   const workspace = dialog.querySelector('.workspace');
   const container = root.querySelector('.activities');
-  let controller, items;
+  let controller, items, running;
+  const here = () => root.querySelector('.station').dataset.body;
   function refreshVisits() {
     items?.forEach((item,i)=>{
-      const key = 'trip/'+root.querySelector('.station').dataset.body+'/'+item.type;
+      const key = 'trip/'+here()+'/'+item.type;
       const visited = item.records ? item.records.some(r=>journal.has('photo/'+r.id)) : journal.has(key);
       const button = container.children[i];
       button.classList.toggle('seen',visited);
       button.setAttribute('aria-label',item.title+' · '+item.note+(visited?' · 방문한 곳':''));
     });
   }
-  root.querySelector('.viewer').addEventListener('close',refreshVisits);
-  async function launch(item, label, start, seamless) {
+  const viewer = root.querySelector('.viewer');
+  viewer.addEventListener('close',refreshVisits);
+  // `trip` is the trip as the address names it.
+  async function launch(item, label, trip, start, seamless) {
     if (item.records) {
       archive.open(item.followUp ? [...item.records, item.followUp] : item.records);
       return;
@@ -126,18 +158,21 @@ export function createExplorer(root, onView) {
     dialog.querySelector('#activity-title').textContent = label + '  /  ' + item.title;
     dialog.classList.toggle('seamless', !!seamless);
     workspace.innerHTML = seamless ? '' : '<p class="exp-message" role="status">관측 자료를 준비하고 있습니다…</p>';
-    dialog.showModal();
+    running = tripKey({ station: here(), trip });
+    if (!dialog.open) dialog.showModal();
+    // Space must not press the close button while the trip is loading.
+    dialog.focus({ preventScroll: true });
     onView();
     try {
-      if (item.type === 'surface') {
-        const module = await import('./surface.js');
-        if (!signal.aborted) await module.mount(workspace, signal, item.site, () => archive.open([item.view]));
+      if (item.type === 'land') {
+        const module = await import('./expedition.js');
+        if (!signal.aborted) await module.mount(workspace, signal, item, list => archive.open(list));
       } else {
         const module = await import('./voyage.js');
         if (!signal.aborted) await module.mount(workspace, signal, item, list => archive.open(list), start);
       }
       if (!signal.aborted) {
-        journal.mark('trip/'+root.querySelector('.station').dataset.body+'/'+item.type);
+        journal.mark('trip/'+here()+'/'+item.type);
         refreshVisits();
       }
     } catch (error) {
@@ -147,12 +182,19 @@ export function createExplorer(root, onView) {
       workspace.innerHTML = '<p class="exp-message">화면을 열 수 없습니다. 연결과 그래픽 지원을 확인해 주세요.</p>';
     }
   }
+  workspace.addEventListener('webglcontextrestored', () => {
+    const item = items.find(a => tripKey({ station: here(), trip: a.type }) === running?.split('/').slice(0, 2).join('/'));
+    if (!repainted.includes(item?.type)) return;
+    const progress = +workspace.querySelector('.flight-track input').value;
+    launch(item, root.querySelector('h1').textContent, running.split('/').slice(1).join('/'), progress);
+  }, true);
   dialog.querySelector('.leave').onclick = () => dialog.close();
   dialog.onclose = () => {
     if (dialog.open) return;
     controller?.abort();
     workspace.replaceChildren();
     onView();
+    onChange({ trip: null });
   };
 
   function setStation(body) {
@@ -164,10 +206,10 @@ export function createExplorer(root, onView) {
       button.innerHTML = '<img alt=""><span><strong></strong><small></small></span><i aria-hidden="true"></i>';
       const img = button.querySelector('img');
       img.src = './media/thumb/' + (item.cover || item.records[0].id) + '.webp';
-      if (item.site === 'mars' && item.type === 'surface') img.className = 'mars-relief';
       button.querySelector('strong').textContent = item.title;
       button.querySelector('small').textContent = item.note;
-      button.onclick = () => launch(item, body.label);
+      button.classList.toggle('live', !item.records);
+      button.onclick = () => begin(item, body.label);
       return button;
     }));
     refreshVisits();
@@ -176,13 +218,41 @@ export function createExplorer(root, onView) {
     const item = items.find(a => a.records?.some(r => r.poi === poi.id));
     if (item) archive.open(item.records, item.records.findIndex(r => r.poi === poi.id));
   }
-  function zoomOut() {
+  function begin(item, label) {
+    launch(item, label, item.type);
+    if (!item.records) onChange({ trip: item.type });
+  }
+  // `from` is how the camera last saw the globe, so the trip can pick it up
+  // exactly as it was left.
+  function zoomOut(from) {
     const item = items.find(a => a.type === 'scale');
-    if (item && !root.querySelector('dialog[open]')) launch(item,'지구',.207,true);
+    if (item && !root.querySelector('dialog[open]')) {
+      const trip = item.type+'/207';
+      launch({ ...item, from },'지구',trip,.207,true);
+      onChange({ trip });
+    }
   }
-  function resume(type, start) {
-    const item = items.find(a=>a.type===type && type!=='surface');
-    if (item) launch(item,root.querySelector('h1').textContent,start);
+  /** Closes whatever an address no longer includes. */
+  function leave(view) {
+    if (viewer.open && !view.photo) viewer.close();
+    if (dialog.open && tripKey(view) !== running) dialog.close();
   }
-  return { setStation, showPoi, zoomOut, resume };
+  /** Opens whatever an address includes that is not open yet. */
+  function enter({ station, trip, photo }) {
+    if (trip && !dialog.open) {
+      const { type, start } = tripStart(trip);
+      launch(items.find(a => a.type === type), root.querySelector('h1').textContent, trip, start);
+    }
+    const found = photo && findPhoto(station, photo);
+    // A trip lends out one photo at a time; an album can be paged through.
+    if (found) archive.show(...(trip ? [[found.list[found.index]], 0] : [found.list, found.index]));
+  }
+  /** Asks an open trip to put away its own card first, as Escape does. */
+  function back() {
+    return dialog.open && !dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+  }
+  function beginType(type) {
+    begin(items.find(a => a.type === type), root.querySelector('h1').textContent);
+  }
+  return { setStation, showPoi, zoomOut, leave, enter, back, begin: beginType };
 }

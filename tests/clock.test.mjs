@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RANGE, eclipses, hidden, homecoming, localEclipse, lunarView, nextOver, seoul, shadowPoint, solarView } from '../src/clock.js';
+import { reachOf, shadowLean } from '../src/gaze.js';
+import { RANGE, dateLink, eclipses, hidden, homecoming, localEclipse, lunarView, nextOver, noon, seoul, shadowPoint, sightings, solarPace, solarView } from '../src/clock.js';
 
 const near = (a, b, margin) => assert.ok(Math.abs(a - b) <= margin, a + ' is not within ' + margin + ' of ' + b);
 
@@ -45,4 +46,81 @@ test('the moon is wholly inside the umbra during a total lunar eclipse', () => {
 
 test('eclipses can be found at both ends of the range', () => {
   for (const ms of RANGE) for (const found of eclipses(ms)) assert.ok(found.peak >= ms);
+});
+
+test('a day keeps the eclipse that happened that morning', () => {
+  // The link opens at noon in Korea, two hours after totality at Goseong.
+  const [first] = sightings(noon('2035-09-02'));
+  assert.equal(first.star, true);
+  assert.equal(first.past, false);
+  assert.ok(sightings(noon('2035-09-02')).some((e) => !e.lunar && !e.star));
+  // Later on it moves to the end of the list, still there to be seen again.
+  const later = sightings(noon('2035-09-03'));
+  assert.equal(later.at(-1).star, true);
+  assert.equal(later.at(-1).past, true);
+  assert.equal(later.filter((e) => e.peak === homecoming.peak).length, 1);
+});
+
+test('a visible lunar eclipse is listed ahead of a penumbral one', () => {
+  const kinds = sightings(noon('2027-02-01')).filter((e) => e.lunar).map((e) => e.kind);
+  assert.equal(kinds.length, 2);
+  assert.notEqual(kinds[0], 'penumbral');
+  assert.equal(kinds[1], 'penumbral');
+});
+
+test('date links reach both ends of the range and say when they cannot', () => {
+  const now = noon('2026-12-31');
+  for (const day of ['19000101', '21001231', '20240229']) {
+    const link = dateLink(day, now);
+    assert.equal(link.notice, '');
+    assert.ok(link.ms >= RANGE[0] && link.ms <= RANGE[1]);
+  }
+  for (const day of ['20351399', '20270230', '99999999']) {
+    const link = dateLink(day, now);
+    assert.equal(link.ms, now);
+    assert.match(link.notice, /없는 날짜/);
+  }
+  assert.match(dateLink('18000101', now).notice, /1900년 1월 1일로/);
+  assert.match(dateLink('21010101', now).notice, /2100년 12월 31일로/);
+  assert.deepEqual(dateLink('0.3', now), { ms: now, notice: '' });
+});
+
+test('the eclipse sky never shows more than a strip of land', () => {
+  const frame = { lift: 0.09, half: 0.5, moon: false };
+  for (const zoom of [1, 2, 3]) {
+    // World height at the bottom edge when the view is pushed down all the way.
+    const edge = (-frame.half + reachOf(zoom, frame).tilt[0]) / zoom + frame.lift * (1 - 1 / zoom);
+    // Hills reach about 0.11 above the resting edge; below them is land.
+    near((-frame.half + 0.11 - edge) * zoom, 0.22, 1e-9);
+  }
+});
+
+test('an eclipse where the sun only grazes the horizon still has a place to see it', () => {
+  const [solar] = eclipses(Date.UTC(1974, 11, 10));
+  assert.equal(new Date(solar.peak).toISOString().slice(0, 10), '1974-12-13');
+  const seen = localEclipse(solar.peak, shadowPoint(solar.peak));
+  assert.equal(seen.peak, solar.peak);
+  near(seen.covered, 0.76, 0.02);
+  // The other side of the world is in the dark.
+  assert.equal(localEclipse(solar.peak, { lat: -66.8, lon: 110.6 }), null);
+});
+
+test('eclipse time only runs forward and slows as totality begins and ends', () => {
+  const { total } = localEclipse(homecoming.peak, homecoming.place);
+  near(total / 1000, 55, 10);
+  for (const length of [0, 5000, total, 225000]) {
+    near(solarPace(0, length), 0, 1e-6);
+    near(solarPace(1, length), 78 * 60000, 1e-6);
+    for (let u = -1; u < 1; u += 0.01) assert.ok(solarPace(u + 0.01, length) > solarPace(u, length));
+  }
+  const speed = (u) => solarPace(u + 0.005, total) - solarPace(u - 0.005, total);
+  assert.ok(speed(0.26) < speed(0) && speed(0.26) < speed(0.4));
+});
+
+test('a close view leans to the bitten side of the moon, not away from a red one', () => {
+  const [x, y] = shadowLean({ x: 0, y: -3.4, umbra: 2.6 }, 0.25, 2.6);
+  near(x, 0, 1e-12);
+  assert.ok(y > 0.2 && y < 0.4);
+  for (const v of shadowLean({ x: 0.5, y: 1, umbra: 2.6 }, 0.25, 2.6)) near(v, 0, 1e-12);
+  for (const v of shadowLean({ x: 0, y: -3.4, umbra: 2.6 }, 0.25, 1)) near(v, 0, 1e-12);
 });

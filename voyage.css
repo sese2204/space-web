@@ -21,13 +21,9 @@
   .flight-track output { max-width: 33vw; }
   .instrument { top: 3%; }
 }
-.helmet::after { border-radius: 25%; box-shadow: inset 0 0 28px #94bcf958,inset 0 0 115px #051326b8,0 0 0 30vw #03060c; }
+.helmet::after { background: linear-gradient(#00071166,transparent 26%,transparent 78%,#0106136b); border-radius: 25%; box-shadow: inset 0 0 28px #94bcf958,inset 0 0 115px #051326b8,0 0 0 30vw #03060c; }
 .thrusters button { touch-action: none; padding-inline: 13px; }
 .thrusters button:active { background: #3974ae; }
-@media (max-width: 820px) and (min-height: 521px), (orientation: portrait) and (max-width:1024px) {
-  .nav-item:first-child { position: static; box-shadow: none; }
-  .station-nav { scroll-padding-left: var(--edge); }
-}
 .instruments { position: relative; margin-left: auto; z-index: 5; }
 .instruments summary { cursor: pointer; padding: 10px; font-size: 13px; }
 .instruments > div {
@@ -54,9 +50,11 @@
 }
 /* Opening shot: the interface waits until the camera reaches daylight. */
 #exo-root :is(.station,.station-nav,.actions,.hint-text,.scale-note,#exo-labels) { transition: opacity 1.1s ease; }
-#exo-root.arriving :is(.station,.station-nav,.actions,.hint-text,.scale-note,#exo-labels) { opacity: 0; }
-#exo-root.arriving:not(.focused)::after { opacity: 0; }
+/* Gone at once, so the menu fades only one way: in. */
+#exo-root.arriving :is(.station,.station-nav,.actions,.hint-text,.scale-note,#exo-labels) { opacity: 0; transition: none; }
+#exo-root:has(.station-nav:empty) :is(.actions,.scale-note) { opacity: 0; }
 #exo-root:not(.focused)::after { transition: opacity 1.1s ease; }
+#exo-root.arriving:not(.focused)::after { opacity: 0; transition: none; }
 .hint-text,.scale-note { font-variant-numeric: tabular-nums; }
 .birth-form,.birth-card { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%,-50%); }
 .birth-form { width: min(760px,92vw); text-align: center; text-shadow: 0 2px 24px #000c; }
@@ -69,7 +67,7 @@
   color: #fff; font: 300 clamp(46px,10.5vw,104px)/1.12 var(--sans); letter-spacing: -.05em; text-align: center; font-variant-numeric: tabular-nums; caret-color: #ffd59a; transition: border-color .25s; }
 .voyage .digits .year input { width: 2.42em; }
 .digits input::placeholder { color: #ffffff2e; }
-.voyage .digits input:focus { border-color: #ffd59a; }
+.voyage .digits input:focus { border-color: #ffd59a; box-shadow: 0 1px #ffd59a; }
 .voyage .birth-form button { height: 50px; padding: 0 30px; border-radius: 99px; border: 1px solid #ffffff59; background: #ffffff14; color: #fff; font-size: 16px; font-weight: 600; transition: background .3s,color .3s; }
 .voyage .birth-form.ready button,.tools .primary,.birth-card .save { background: #fff; color: #071528; font-weight: 600; }
 .birth-form p { margin: 18px 0 0; font-size: 12px; line-height: 1.6; color: #b4c8e2; }
@@ -126,3 +124,26 @@
 .instruments summary { list-style: none; }
 .instruments summary::-webkit-details-marker { display: none; }
 .instruments summary::after { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 2px 3px 9px; border: solid #a9c0dc; border-width: 0 1px 1px 0; transform: rotate(45deg); }
+/* Low windows: a phone on its side, or a short desktop window. */
+.voyage:has(.birth-card:not([hidden])) .deck { visibility: hidden; }
+@media (max-height:560px) {
+  .instrument h2 { font-size: 22px; margin: 2px 0 4px; }
+  .instrument p { max-width: 46vw; line-height: 1.45; }
+  .chrono .instrument p, .voyage:has(.birth-form:not([hidden])) .instrument p { display: none; }
+  .tools { margin-bottom: 6px; }
+  .time-panel { gap: 4px; }
+  .voyage .big-date { font-size: 34px; }
+  .voyage .sight { height: 42px; }
+  .digits { margin: 8px 0 14px; }
+  .voyage .digits input { font-size: 52px; }
+  .birth-card img { height: 62vh; }
+}
+/* The scene fills the window, so its focus mark is only a hint at the edge. */
+.voyage canvas:focus-visible:not(.by-hand) { outline: 1px solid #a8d4ff4d; outline-offset: -4px; }
+@media (max-height:560px) and (min-width:621px) {
+  .chrono .time-panel { grid-template-columns: auto minmax(0,1fr); gap: 0 24px; align-items: center; margin-bottom: 12px; }
+  .chrono .big-date { margin-left: -14px; }
+  .chrono .lever { width: 100%; }
+  .chrono .sights { position: absolute; left: 196px; right: 0; bottom: 2px; }
+  .watching .time-note { position: absolute !important; inset: auto 0 46px auto !important; margin: 0 !important; max-width: calc(100% - 316px); padding: 8px 16px; font-size: 12px; }
+}

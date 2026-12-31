@@ -44,7 +44,7 @@ export async function drawCard({ view, star, moon, life, date }) {
   ctx.fillRect(left, 1082, W - left * 2, 1);
   [
     ['그날의 달', moon.name],
-    ['태양을 돈 횟수', life.laps.toFixed(1) + '바퀴'],
+    life.days >= 365 ? ['태양을 돈 횟수', life.laps.toFixed(1) + '바퀴'] : ['태어난 지', life.days ? life.days + '일' : '오늘'],
     ['별까지의 거리', '약 ' + star.distance.toFixed(1) + '광년'],
   ].forEach(([key, value], i) => {
     const x = left + i * 322;

@@ -11,11 +11,11 @@ export function random(seed = 31) {
 
 export function globe(radius, name, detail = true) {
   const spec = BODIES.find((b) => b.id === name)?.render;
-  const maps = { earth: 'earth.webp', mars: 'viking.webp', moon: 'lroc_color_2k.jpg' };
+  const maps = { earth: 'earth.webp', mars: 'viking.webp', moon: 'lroc_color_2k.jpg', mercury: 'mercury.webp', pluto: 'pluto.webp' };
   const url =
     detail && maps[name]
       ? './media/maps/' + maps[name]
-      : (spec?.base === 'TEX' ? TEX : PTEX) + (spec?.tex?.map || 'sunmap.jpg');
+      : (spec?.base === 'LRO' ? './media/maps/' : spec?.base === 'TEX' ? TEX : PTEX) + (spec?.tex?.map || 'sunmap.jpg');
   const map = new T.TextureLoader().load(url);
   map.colorSpace = T.SRGBColorSpace;
   const Material = name === 'sun' ? T.MeshBasicMaterial : T.MeshStandardMaterial;
@@ -76,6 +76,9 @@ export function stars() {
   );
 }
 
+// A field that takes text keeps every key; a slider does not.
+export const typing = (el) => /SELECT|TEXTAREA/.test(el.tagName) || (el.tagName === 'INPUT' && el.type !== 'range');
+
 function dispose(scene, renderer) {
   const resources = new Set();
   scene.traverse((obj) => {
@@ -93,10 +96,10 @@ function dispose(scene, renderer) {
 
 export async function mount(root, signal, item, open, start) {
   const factories = {
+    flyby: () => import('./flyby.js'),
     weather: () => import('./weather.js'),
     voyager: () => import('./voyager.js'),
     compare: () => import('./comparison.js'),
-    probe: () => import('./probe.js'),
     eva: () => import('./eva.js'),
     scale: () => import('./scale.js'),
     hole: () => import('./hole.js'),
@@ -115,6 +118,7 @@ export async function mount(root, signal, item, open, start) {
         <button class="play"></button>
         <input type="range" min="0" max="1" step=".001" aria-label="여행 진행도">
         <output></output>
+        <button class="rate" aria-label="재생 속도">1×</button>
       </div>
     </div>
   </section>`;
@@ -125,7 +129,9 @@ export async function mount(root, signal, item, open, start) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(52, 1, 0.005, 2000);
   const renderer = new T.WebGLRenderer({ canvas, antialias: item.type !== 'hole' });
-  renderer.setClearColor(0x010309);
+  const background = () => renderer.setClearColor(0x010309);
+  background();
+  canvas.addEventListener('webglcontextrestored', background, { signal });
   const state = {
     p: item.type === 'time' ? 0 : start ?? 0,
     yaw: 0,
@@ -160,6 +166,7 @@ export async function mount(root, signal, item, open, start) {
   let frame,
     previous,
     lastDraw = 0,
+    owed = 0,
     lastView,
     trip,
     heavy = false;
@@ -192,10 +199,18 @@ export async function mount(root, signal, item, open, start) {
   });
   document.addEventListener('visibilitychange', () => updateSound(document.hidden), { signal });
   if (trip.record) tool('실제 사진', () => open([trip.record()]));
+  // Dragging the track only holds a playing trip; letting go carries on.
+  let resume = false;
+  track.onpointerdown = () => (resume = state.playing);
   track.oninput = () => seek(+track.value);
+  track.onchange = () => {
+    state.playing = resume && state.p < 1;
+    resume = false;
+  };
   play.onclick = () => {
     glide = null;
     if (trip.blocked?.()) return;
+    if (!state.playing) trip.play?.();
     if (state.p >= 1) {
       trip.reset?.();
       state.p = 0;
@@ -209,28 +224,129 @@ export async function mount(root, signal, item, open, start) {
     state.playing = false;
     glide = clamp((glide ?? state.p) + clamp(e.deltaY * (e.deltaMode ? 16 : 1), -180, 180) / (trip.wheel || 3500));
   };
-  let drag;
-  canvas.onpointerdown = (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    drag = [e.clientX, e.clientY];
+  const rates = [1, 2, 4, 0.5], rate = q('.rate');
+  let speed = 1;
+  rate.onclick = () => {
+    speed = rates[(rates.indexOf(speed) + 1) % rates.length];
+    rate.textContent = speed + '×';
   };
-  canvas.onlostpointercapture = () => (drag = null);
+  // A control used with the mouse hands the keyboard back to the scene, so
+  // Space and the arrows keep working. People who tab through keep their place.
+  const refocus = () => !signal.aborted && !document.querySelector('.viewer[open]') && canvas.focus({ preventScroll: true });
+  root.addEventListener('click', (e) => {
+    const used = e.target.closest('button');
+    if (e.detail && used && document.activeElement === used) refocus();
+  }, { signal });
+  root.addEventListener('pointerup', (e) => {
+    if (e.target.type === 'range') setTimeout(refocus);
+  }, { signal });
+  // Escape closes what a trip has opened on top of itself before the trip.
+  let escaped = -Infinity;
+  root.closest('dialog').addEventListener('cancel', (e) => {
+    if (e.target !== e.currentTarget || e.defaultPrevented) return;
+    // Some browsers send the cancel of the same key press even so.
+    if (performance.now() - escaped < 250 || trip.back?.()) e.preventDefault();
+  }, { signal });
+  // A browser may refuse to hold off a second cancel, so the key is caught too.
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing || document.querySelector('.viewer[open], .instruments[open]')) return;
+    if (!trip.back?.()) return;
+    e.preventDefault();
+    escaped = performance.now();
+  }, { signal });
+  if (!root.contains(document.activeElement)) refocus();
+  // The focus mark is for people on the keyboard. It leaves with the first use
+  // of the mouse and returns with Tab, not with every press of Space.
+  const byHand = (hand) => canvas.classList.toggle('by-hand', hand);
+  byHand(!canvas.matches(':focus-visible'));
+  for (const type of ['pointerdown', 'wheel']) root.addEventListener(type, () => byHand(true), { signal, passive: true });
+  window.addEventListener('keydown', (e) => e.key === 'Tab' && byHand(false), { signal });
+  // Keyboard for every guided trip: Space plays, arrows travel. Trips that fly
+  // freely, or have no track, keep their own keys.
+  const keys = new Set();
+  window.addEventListener('keydown', (e) => {
+    if (trip.hideTrack || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('.viewer[open]')) return;
+    if (e.code === 'Space' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SUMMARY') {
+      e.preventDefault();
+      if (!e.repeat) play.click();
+    }
+    if (e.code.startsWith('Arrow')) {
+      e.preventDefault();
+      keys.add(e.code);
+    }
+  }, { signal });
+  window.addEventListener('keyup', (e) => keys.delete(e.code), { signal });
+  window.addEventListener('blur', () => keys.clear(), { signal });
+  // A trip may turn more slowly close to the ground (`grip`), and says how far
+  // it can tilt (`tilt`), so a drag past the end never has to be undone.
+  const turnRate = () => 0.005 * (trip.grip ?? 1);
+  let drag, slip = [0, 0];
+  // Two fingers zoom. On a trip with a track, spreading them moves towards what
+  // is ahead, or back towards the ground when the trip itself is a zoom out.
+  const touches = new Map();
+  let span = 0;
+  const spread = () => {
+    const [a, b] = [...touches.values()];
+    return Math.hypot(a[0] - b[0], a[1] - b[1]);
+  };
+  function pinch() {
+    const now = spread(), ratio = Math.log(Math.max(1, now) / Math.max(1, span));
+    span = now;
+    if (trip.hideTrack) return trip.zoom?.(-ratio * 900);
+    state.playing = false;
+    glide = clamp((glide ?? state.p) + (trip.outward ? -1 : 1) * ratio * 0.16);
+  }
+  const release = (e) => touches.delete(e.pointerId);
+  canvas.addEventListener('pointerup', release, { signal });
+  canvas.addEventListener('pointercancel', release, { signal });
+  canvas.onpointerdown = (e) => {
+    // A locked mouse already steers, and cannot be captured.
+    if (document.pointerLockElement) return;
+    canvas.setPointerCapture(e.pointerId);
+    touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (touches.size > 1) {
+      drag = null;
+      slip = [0, 0];
+      if (touches.size === 2) span = spread();
+      return;
+    }
+    drag = [e.clientX, e.clientY, e.timeStamp];
+    slip = [0, 0];
+  };
+  canvas.onlostpointercapture = (e) => {
+    release(e);
+    // A flick keeps turning for a moment; a drag that stopped first does not.
+    if (drag && e.timeStamp - drag[2] > 80) slip = [0, 0];
+    drag = null;
+  };
   canvas.onpointermove = (e) => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (touches.size === 2) return pinch();
     if (!drag) return;
     const dx = e.clientX - drag[0],
       dy = e.clientY - drag[1];
     if (trip.swipe) seek(state.p - dy / (canvas.clientHeight * 3));
-    else state.pitch = clamp(state.pitch + dy * 0.005, -1.48, 1.48);
-    state.yaw += dx * 0.005;
-    drag = [e.clientX, e.clientY];
+    else state.pitch = clamp(state.pitch + dy * turnRate(), ...(trip.tilt || [-1.48, 1.48]));
+    state.yaw += dx * turnRate();
+    const took = Math.max(8, e.timeStamp - drag[2]) / 1000, mix = 0.5;
+    slip = [slip[0] * mix + ((dx * turnRate()) / took) * (1 - mix), trip.swipe ? 0 : slip[1] * mix + ((dy * turnRate()) / took) * (1 - mix)];
+    drag = [e.clientX, e.clientY, e.timeStamp];
   };
   function tick(now) {
     const dt = Math.min(0.08, (now - (previous ?? now)) / 1000);
     previous = now;
     frame = requestAnimationFrame(tick);
-    const paused = document.hidden || !!document.querySelector('.viewer[open]');
+    const paused = document.hidden || renderer.getContext().isContextLost() || !!document.querySelector('.viewer[open]');
     updateSound(paused);
     if (paused) return;
+    if (!drag && Math.abs(slip[0]) + Math.abs(slip[1]) > 0.004) {
+      state.yaw += slip[0] * dt;
+      state.pitch = clamp(state.pitch + slip[1] * dt, ...(trip.tilt || [-1.48, 1.48]));
+      slip = slip.map((n) => n * Math.exp(-4.5 * dt));
+    }
+    const travel = keys.has('ArrowRight') - keys.has('ArrowLeft'), tilt = keys.has('ArrowUp') - keys.has('ArrowDown');
+    if (travel) seek(state.p + (travel * dt * speed) / (trip.duration * 0.35));
+    if (tilt) state.pitch = clamp(state.pitch + tilt * dt * 0.9, ...(trip.tilt || [-1.48, 1.48]));
     if (glide !== null) {
       state.p += (glide - state.p) * (1 - Math.exp(-9 * dt));
       if (Math.abs(glide - state.p) < 0.0002) {
@@ -241,14 +357,18 @@ export async function mount(root, signal, item, open, start) {
     // An idle ray-traced frame is expensive. Keep the canvas responsive to
     // camera movement and periodically refresh assets that finished loading.
     const view = [state.p, state.yaw, state.pitch, canvas.width, canvas.height].join('/');
-    if (!state.playing && !trip.animating && lastView === view && now - lastDraw < 100) return;
+    // A `living` scene keeps moving while the trip itself waits, at half rate.
+    owed = Math.min(0.15, owed + dt);
+    if (!state.playing && !trip.animating && lastView === view && now - lastDraw < (trip.living ? 30 : 100)) return;
     lastView = view;
     lastDraw = now;
     if (state.playing) {
-      state.p = clamp(state.p + dt / trip.duration);
+      state.p = clamp(state.p + (dt * speed) / trip.duration);
       if (state.p === 1) state.playing = false;
     }
-    trip.update(state.p, state.p * trip.duration, dt);
+    if (trip.pan) state.yaw = clamp(state.yaw, -trip.pan, trip.pan);
+    trip.update(state.p, state.p * trip.duration, owed);
+    owed = 0;
     // Ray-traced passages of a longer trip use the smaller pixel budget.
     if (heavy !== !!trip.heavy) {
       heavy = !heavy;

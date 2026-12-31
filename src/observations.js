@@ -53,8 +53,11 @@ export const observations = {
     {
       id: 'PIA24264', kind: 'panorama', mission: 'PERSEVERANCE · MASTCAM-Z · 2021.02.21',
       title: '예제로 분화구에서 둘러보기', poi: 'jezero',
-      description: '착륙 사흘 뒤 로버가 촬영한 142장을 이어 붙였습니다. 지평선을 따라 시선을 옮겨 보고 아래로 내려 로버의 몸체를 살펴보세요.',
+      description: '착륙 사흘 뒤 로버가 촬영한 142장을 이어 붙였습니다. 지평선을 따라 시선을 옮겨 보고 아래로 내려 로버의 몸체를 살펴보세요. 사진이 없는 위쪽 하늘과 발밑은 색으로만 채웠습니다.',
       credit: 'NASA/JPL-Caltech/MSSS/ASU', file: 'PIA24264.jpg',
+      // Measured on the file: the pixel row of the horizon, the rows that hold
+      // photographs, and the turn (0–1 across) to face first.
+      sphere: { horizon: 206, covers: [31, 2090], facing: .43 },
       source: 'https://science.nasa.gov/photojournal/mastcam-zs-first-360-degree-panorama/',
       audio: { file: 'sol1.mp3', credit: 'NASA/JPL-Caltech/LANL/CNES/CNRS/ISAE-Supaero',
         source: 'https://science.nasa.gov/resource/first-audio-recording-of-sounds-on-mars/' },

@@ -51,12 +51,13 @@ export function createMarkers(THREE, labelHost, placed, onSelect, onSelectBody) 
       el.addEventListener('click', (ev) => { ev.stopPropagation(); onSelect(p); });
       labelHost.appendChild(el);
 
-      labels.push({ el, anchor, group, stationIdx: body.navIndex, normal: local.clone().normalize() });
+      labels.push({ el, tag, anchor, group, stationIdx: body.navIndex, normal: local.clone().normalize() });
     }
   }
 
-  function update(camera, targetStation, flying, w, h) {
-    const occupied = [];
+  // `clear` is the part of the screen the panels leave free. Markers keep to it.
+  function update(camera, targetStation, flying, w, h, clear) {
+    const occupied = [], tags = [];
     const focal = h / (2 * Math.tan(camera.fov * Math.PI / 360));
     const centres = targetStation || flying ? [] : destinations.map(({ group }) => {
       const p = group.getWorldPosition(v1).project(camera);
@@ -94,16 +95,25 @@ export function createMarkers(THREE, labelHost, placed, onSelect, onSelectBody) 
       const facing = wn.dot(toCam);
       const onStation = targetStation === L.stationIdx && !flying;
       const proj = wp.project(camera); // wp (=v1) is mutated to NDC here
-      const inView = proj.z < 1 && proj.x > -1.1 && proj.x < 1.1 && proj.y > -1.1 && proj.y < 1.1;
+      const x = (proj.x * 0.5 + 0.5) * w, y = (-proj.y * 0.5 + 0.5) * h;
+      const inView = proj.z < 1 && x > clear.left + 8 && x < clear.right - 8 && y > clear.top + 12 && y < clear.bottom - 12;
       let op = 0;
       if (onStation && inView && facing > 0.04) op = Math.min(1, (facing - 0.04) * 3.4);
       L.el.disabled = op <= 0.45;
       if (op > 0.01) {
-        const x = (proj.x * 0.5 + 0.5) * w, y = (-proj.y * 0.5 + 0.5) * h;
         L.el.style.transform = 'translate(' + x + 'px, ' + y + 'px) translateY(-50%)';
         L.el.style.opacity = op;
         L.el.style.pointerEvents = op > 0.45 ? 'auto' : 'none';
-        L.el.classList.toggle('flip', x > w - 155 || (w > 820 && x > w * .56));
+        // Take the roomier side, then the other; with neither, keep the dot alone.
+        const wide = L.width ||= L.tag.offsetWidth + 22;
+        const middle = (clear.left + clear.right) / 2;
+        const side = [x > middle, x <= middle].find(flip => {
+          const a = flip ? x - wide : x, b = flip ? x : x + wide;
+          return a > clear.left && b < clear.right && !tags.some(t => a < t[1] + 6 && b > t[0] - 6 && Math.abs(y - t[2]) < 34);
+        });
+        if (side !== undefined) tags.push(side ? [x - wide, x, y] : [x, x + wide, y]);
+        L.el.classList.toggle('bare', side === undefined);
+        L.el.classList.toggle('flip', side ?? x > middle);
       } else if (L.el.style.opacity !== '0') {
         L.el.style.opacity = '0';
         L.el.style.pointerEvents = 'none';

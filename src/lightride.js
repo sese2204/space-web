@@ -220,6 +220,18 @@ export function world(id, sun) {
   return { group: holder, body: group, mesh, clouds };
 }
 
+/** A fly-by: rush in from `far`, linger near `hold`, then sweep past the camera. */
+export function flyBy(object, u, hold, exit, far = 74) {
+  object.visible = u > 0 && u < 1;
+  const s = u * 2 - 1,
+    late = Math.max(0, s);
+  object.position.set(
+    hold[0] + exit[0] * late ** 2,
+    hold[1] + exit[1] * late ** 2,
+    s < 0 ? hold[2] + 0.9 * s - far * (-s) ** 3.2 : hold[2] + 0.9 * s + (exit[2] - hold[2]) * s ** 3,
+  );
+}
+
 /** Orients a globe so a place faces `out`, with its north towards `north`. */
 export function turnTo(object, lat, lon, out, north) {
   const [a, b] = [lat, lon].map(T.MathUtils.degToRad);

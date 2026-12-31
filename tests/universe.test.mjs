@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { position } from '../src/clock.js';
 import { longitude } from '../src/orbits.js';
-import { joinDate } from '../src/birth-date.js';
+import { dateFault, joinDate } from '../src/birth-date.js';
 import { neighbors } from '../src/data/neighbors.js';
 import { YEAR, birthMoment, birthStar, josa, lifetime, lightMinutes, moonOn, wanderersOver } from '../src/starlight.js';
 
@@ -85,4 +85,12 @@ test('light reaches the giant planets in a plausible time', () => {
 
 test('typed dates are padded before they are checked', () => {
   assert.equal(joinDate('1995', '3', '7'), '1995-03-07');
+});
+
+test('a mistyped date names the field that is wrong', () => {
+  assert.equal(dateFault('2024', '02', '29'), null);
+  assert.deepEqual(dateFault('2023', '2', '29'), { field: 2, text: '2023년 2월에는 29일이 없습니다.' });
+  for (const [parts, field] of [
+    [['198', '1', '1'], 0], [['1988', '', '1'], 1], [['1988', '13', '1'], 1], [['1988', '4', '31'], 2], [['1988', '4', ''], 2], [['1988', '4', '0'], 2],
+  ]) assert.equal(dateFault(...parts).field, field, parts.join('-'));
 });

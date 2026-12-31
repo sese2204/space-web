@@ -1,3 +1,6 @@
+import * as T from 'three';
+import { random } from './voyage.js';
+
 // Two eruptions that share nothing but airlessness. On Io, gas and dust fly in
 // ballistic arcs and rain back as an umbrella; on Enceladus, ice leaves the
 // long fractures at the south pole and hardly falls back at all.
@@ -139,7 +142,11 @@ vec3 sulphur(vec2 g){
 // Lengths are in Enceladus radii, with the south pole at the top.
 const enceladus = {
   code: '남극의 갈라진 틈 · 지형과 분출은 연출',
-  note: '나란한 틈에서 얼음 알갱이가 솟습니다. 지평선의 토성은 실제로 보일 크기입니다.',
+  steps: [
+    [0, '나란한 틈에서 얼음 알갱이가 솟습니다. 지평선의 토성은 실제로 보일 크기입니다.'],
+    [0.5, '기둥 사이로 떠올라 우주로 물러납니다.'],
+    [0.78, '해를 마주 보면 얼음 기둥이 역광에 빛납니다. 카시니도 이런 방향에서 분출을 또렷이 찍었습니다.'],
+  ],
   head: night + `
 const vec3 SUN=vec3(-.712,.281,-.643);
 const vec2 ALONG=vec2(.45,-.893), ACROSS=vec2(.893,.45);
@@ -195,10 +202,16 @@ vec2 vent(float i){
 }
 `,
   body: `
-    float near=smoothstep(0.,1.,progress);
+    float near=smoothstep(0.,.62,progress), leave=smoothstep(.42,1.,progress);
     vec3 eye=normalize(vec3(mix(-.03,.035,near),1.,mix(.36,.2,near)))*mix(1.085,1.045,near);
+    // Then up between the jets and back, until the whole moon hangs below them.
+    float back=mix(.2,1.16,leave*leave), away1=1.045*pow(2.75,smoothstep(0.,1.,leave));
+    if(leave>0.) eye=vec3(.035*(1.-leave)+.12*leave,cos(back),sin(back))*away1;
     float turn=-pan.x*1.5+mix(.02,-.05,near), nod=mix(-.2,-.1,near)-pan.y*1.4;
     vec3 look=vec3(sin(turn)*cos(nod),sin(nod),-cos(turn)*cos(nod));
+    vec3 pole=normalize(vec3(.12,1.,0.)-eye);
+    pole=normalize(pole-pan.x*1.5*cross(pole,vec3(0.,1.,0.))-vec3(0.,pan.y*1.4,0.));
+    look=normalize(mix(look,pole,smoothstep(.25,.9,leave)));
     vec3 side=normalize(cross(look,vec3(0.,1.,0.))), rise=cross(side,look);
     vec2 at=p+pan;
     vec3 ray=normalize(look*1.02+side*at.x+rise*at.y);
@@ -246,7 +259,7 @@ vec2 vent(float i){
       float day=max(0.,dot(n,SUN))*shade;
       vec3 sheen=vec3(.8,.9,1.)*pow(max(0.,dot(n,normalize(SUN-ray))),26.)*.16*shade;
       // Saturn's own light keeps the shadows from going black.
-      col=ice*(day*vec3(1.9,1.82,1.74)+vec3(.03,.045,.075)*(.6+.4*dot(n,normalize(vec3(.34,.5,-.9)))))+sheen;
+      col=ice*(day*vec3(1.9,1.82,1.74)+vec3(.03,.045,.075)*(1.-.72*leave)*(.6+.4*dot(n,normalize(vec3(.34,.5,-.9)))))+sheen;
       float wide=max(.0032,px*1.2);
       col*=1.-.82*(.0032/wide)*exp(-pow(open/wide,2.));
       col=mix(space,col,limb);
@@ -269,14 +282,14 @@ vec2 vent(float i){
       // Threads fan out from the vent and drift; the edge frays with height.
       float fan=across/(.004+tall*.1);
       float sway=noise(vec2(tall*15.-t*.5,k*3.))-.5;
-      float wide=.0016+tall*.05, loose=.012+tall*.3;
+      float wide=max(.0016+tall*.05,away*.0011), loose=.012+tall*.3;
       float thread=noise(vec2(fan*5.+sway*2.+k*9.,tall*7.-t*.35)), puff=noise(vec2(fan*11.-k*5.,tall*46.-t*1.9));
       float flow=.12+1.9*thread*thread+.8*puff*puff*thread;
       float edge=across+sway*wide*.7;
       jets+=power*flow*exp(-(off*off-across*across+edge*edge)/(wide*wide))*exp(-tall*8.)*.0115/(wide+.0022);
       mist+=power*exp(-off*off/(loose*loose))*exp(-tall*4.5)*.003/(loose+.012);
     }
-    float ahead=max(0.,dot(ray,SUN)), glow=.7+1.2*ahead*ahead*ahead;
+    float ahead=max(0.,dot(ray,SUN)), glow=(.7+1.2*ahead*ahead*ahead)*(1.+1.3*leave);
     float veil=1.-exp(-(jets*.62+mist*.09)*glow);
     float stars=smoothstep(0.,.05,veil)*step(1e3,hit)*step(gg,0.);
     col=mix(col*(1.-stars),mix(vec3(.3,.5,.95),vec3(.96,.985,1.),smoothstep(.02,.6,veil)),veil);
@@ -285,3 +298,130 @@ vec2 vent(float i){
 };
 
 export const plumes = { io, enceladus };
+
+// Voyager 2's closest face-on view, carried along the spot's own rotation. Then
+// down over its bright edge and in among the clouds, which are imagined.
+export const storm = {
+  steps: [
+    [0, '보이저 2호 사진 · 흐름과 색은 연출', '지구만 한 폭풍, 대흑점입니다. 둘레의 흰 구름은 메테인 얼음으로 이뤄져 있습니다.'],
+    [0.42, '보이저 2호 사진 · 흐름과 색은 연출', '폭풍 가장자리의 흰 구름으로 내려갑니다.'],
+    [0.58, '구름 속은 상상으로 그린 연출', '구름 사이로 들어왔습니다. 여기까지 와 본 탐사선은 없습니다.'],
+    [0.86, '구름 속은 상상으로 그린 연출', '깊어질수록 햇빛이 줄어 푸른 어둠만 남습니다.'],
+  ],
+  head: `
+uniform sampler2D grain;
+// Two slices of one random picture make noise in three directions.
+float noise3(vec3 q){
+  vec3 i=floor(q), f=fract(q); f=f*f*(3.-2.*f);
+  vec2 rg=textureLod(grain,(i.xy+vec2(37.,17.)*i.z+f.xy+.5)/256.,0.).rg;
+  return mix(rg.r,rg.g,f.z);
+}
+// The gap between the clouds wanders; we keep to its middle.
+vec2 gap(float z){ return vec2(1.1*sin(z*.21)+.5*sin(z*.47+1.),.32*sin(z*.33+2.)); }
+float cloud(vec3 q,float fine){
+  vec2 off=q.xy-gap(q.z);
+  float walls=abs(off.x)*.36-.52, floor1=(-off.y-.7)*.55, roof=(off.y-1.5)*.45;
+  // Drawn out along the wind.
+  vec3 s=q*vec3(1.05,1.35,.72)+vec3(0.,0.,t*.04);
+  float n=noise3(s)*.5+noise3(s*2.13+3.)*.26;
+  if(fine>0.) n+=(noise3(s*4.4+vec3(0.,t*.1,7.))-.5)*.17*fine+(noise3(s*9.7)-.5)*.1*fine*fine+(noise3(s*21.)-.5)*.05*pow(fine,6.);
+  float big=max(max(walls,floor1),roof-.1);
+  return (n-.5)*5.2+min(big,.4)*3.; // below nothing it tells how near the cloud is
+}
+vec3 inside(vec2 p,float dive){
+  float z0=dive*15.+t*.34; vec2 c=gap(z0), next=gap(z0+2.2);
+  vec3 eye=vec3(c.x,c.y+.16-.3*dive,z0);
+  vec3 look=normalize(vec3((next.x-c.x)*.55,(next.y-c.y)*.4-.05-.12*dive,2.2)), side=normalize(vec3(look.z,0.,-look.x)), up=cross(look,side);
+  float bank=-(next.x-c.x)*.16; p=mat2(cos(bank),-sin(bank),sin(bank),cos(bank))*p;
+  vec3 ray=normalize(look*1.05+side*p.x+up*p.y);
+  float dim=mix(1.,.42,smoothstep(.45,1.,dive));
+  const vec3 SUN=vec3(.36,.78,.51);
+  // Clear hydrogen and methane: pale towards the Sun above, blue-black below.
+  float high=ray.y*.5+.5, sunward=max(0.,dot(ray,SUN));
+  vec3 air=mix(vec3(.004,.016,.075),vec3(.04,.2,.72),smoothstep(.28,.82,high));
+  air+=vec3(.3,.55,.72)*pow(sunward,5.)*.5;
+  vec3 sum=vec3(0.); float through=1., far=.12+.07*fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))));
+  for(int i=0;i<60;i++){
+    vec3 q=eye+ray*far;
+    float raw=cloud(q,smoothstep(9.,1.2,far));
+    // Short steps at an edge and long ones through clear air; far edges soften,
+    // so that no step can jump over one and leave a speck.
+    float stride=(.06+far*.045)*mix(1.9,.72,smoothstep(-.9,.05,raw)), d=clamp(raw/(1.+far*.13),0.,1.);
+    if(d>.01){
+      float thick=max(0.,min(1.,cloud(q+SUN*.34,0.)))*1.35+max(0.,min(1.,cloud(q+SUN*.95,0.)))*.9;
+      float lit=exp(-thick*1.25), height=clamp(.5+(q.y-c.y)*.45,0.,1.);
+      vec3 body=mix(vec3(.004,.02,.13),vec3(.05,.22,.72),height)+vec3(.78,.92,1.)*lit*lit*(.18+1.05*height);
+      body=mix(body,air,1.-exp(-far*.13));
+      float a=1.-exp(-d*stride*7.);
+      sum+=through*a*body; through*=1.-a;
+      if(through<.02) break;
+    }
+    far+=stride;
+  }
+  sum+=air*through;
+  // Ice crystals close by streak past.
+  for(int i=0;i<2;i++){
+    float k=float(i); vec2 v=p-vec2(0.,.02); float ang=atan(v.y,v.x)*(26.+k*17.), id=floor(ang);
+    float run=fract(hash(vec2(id,k))+t*(.32+.2*hash(vec2(id,9.)))), r=length(v);
+    sum+=vec3(.6,.8,1.)*step(.72,hash(vec2(id,k+4.)))*smoothstep(.5,.2,abs(fract(ang)-.5))*exp(-pow((r-run*1.25)/(.012+.06*run),2.))*run*.16;
+  }
+  sum*=mix(vec3(1.),vec3(.45,.72,1.15),smoothstep(.5,1.,dive)); // red light is the first to go
+  return pow(1.-exp(-sum*dim*2.),vec3(.8));
+}
+`,
+  body: `
+  float plunge=smoothstep(.36,.66,progress), enter=smoothstep(.5,.62,progress);
+  if(enter<1.){
+    float aspect=screen.x/screen.y;
+    float tall=(aspect>1.?600.:700.)*(1.-.24*smoothstep(0.,.4,progress))*exp(-2.1*plunge*plunge);
+    vec2 focus=mix(mix(vec2(352.,345.),vec2(345.,335.),progress),vec2(250.,452.),smoothstep(.34,.56,progress));
+    tall=mix(tall,frame.z,match); focus=mix(focus,frame.xy,match);
+    vec2 q=focus+vec2(p.x,-p.y)*tall;
+    vec2 e=(q-vec2(345.,318.))/vec2(243.,138.);
+    float r=length(e);
+    float spin=exp(-pow(max(0.,r-.55),2.)*3.4)*smoothstep(0.,.5,r);
+    vec2 flow=vec2(e.y*243.,-e.x*138.)*spin*.3;
+    flow.x-=(20.+16.*sin(q.y*.03))*(1.-spin); // the fastest winds known blow westward
+    flow*=1.-match;
+    q+=4.*(1.-match)*(vec2(noise(q*.02+t*.2),noise(q*.02+9.-t*.17))-.5);
+    float a=fract(t*.1), b=fract(t*.1+.5);
+    vec2 full=vec2(700.,852.);
+    vec2 qa=(q-flow*(a-.5))/full, qb=(q-flow*(b-.5))/full;
+    vec3 ca=texture2D(photo,vec2(qa.x,1.-qa.y)).rgb, cb=texture2D(photo,vec2(qb.x,1.-qb.y)).rgb;
+    vec3 c=mix(ca,cb,abs(2.*a-1.));
+    // Beyond the frame the photograph dissolves into plain blue haze.
+    vec2 rim=smoothstep(vec2(0.),vec2(110.,70.),q)*smoothstep(vec2(0.),vec2(110.,90.),full-q);
+    c=mix(vec3(.36,.47,.84),c,rim.x*rim.y);
+    float white=smoothstep(.6,.93,c.g);
+    float dark=smoothstep(.56,.33,dot(c,vec3(.3,.4,.3)));
+    float wisp=fbm(vec2(q.x*.012+t*.05,q.y*.075));
+    col=mix(vec3(.11,.31,.8),vec3(.035,.085,.34),dark)*(.5+.8*c.b)*(.86+.3*wisp);
+    col+=vec3(.05,.16,.3)*smoothstep(.45,.8,wisp)*(1.-dark);
+    // Close to it, the photograph's few pixels give way to drawn filaments.
+    float strands=fbm(vec2(q.x*.05+q.y*.03-t*.1,q.y*.19-q.x*.05));
+    white*=mix(1.,.45+1.1*strands,plunge);
+    col=mix(col,vec3(.86,.95,1.),white*.9);
+    col*=1.08-.42*dot(p,p)*(1.-match);
+    // The nearest bank swallows the view before the next one opens.
+    float bank=fbm(p*vec2(1.6,3.)*(1.4-plunge*.8)+vec2(t*.1,progress*7.));
+    col=mix(col,vec3(.62,.8,.95)*(.62+.5*bank),smoothstep(.0,.55,smoothstep(.42,.58,progress)*1.35-(1.-bank)*.55));
+  }
+  if(enter>0.){
+    float dive=smoothstep(.5,1.,progress);
+    vec3 deep=inside(p,dive);
+    float veil=fbm(p*vec2(2.1,3.4)+vec2(-t*.12,progress*9.));
+    col=mix(col,deep,smoothstep(0.,.6,enter*1.5-(1.-veil)*.5));
+  }
+`,
+};
+/** Random picture behind noise3: green repeats red one slice further on. */
+export function grain() {
+  const n = 256, rng = random(77), red = Array.from({ length: n * n }, () => Math.floor(rng() * 256)), data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) data.set([red[y * n + x], red[((y + 17) % n) * n + ((x + 37) % n)], 0, 255], (y * n + x) * 4);
+  const map = new T.DataTexture(data, n, n);
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.magFilter = map.minFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}

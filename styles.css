@@ -49,7 +49,7 @@ body { color: var(--c-text); font-family: var(--sans); user-select: none; }
 .poi-tag { font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em; white-space: nowrap; text-shadow: 0 1px 7px rgba(0, 0, 0, 0.95); transition: color 0.25s; }
 /* Observation controls */
 button { color: inherit; font: inherit; background: none; border: none; cursor: pointer; }
-button:focus-visible, a:focus-visible, .image-view:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -2px; }
 .actions button, .viewer button {
   display: inline-flex; align-items: center; justify-content: center; min-width: 42px; height: 42px;
   border-radius: 24px; background: rgba(10,16,27,.8); border: 1px solid #ffffff40;
@@ -67,14 +67,14 @@ button:focus-visible, a:focus-visible, .image-view:focus-visible { outline: 2px 
 .mission { left: var(--edge); top: 38px; }
 .mission-dot { animation: none; background: #99cfff; box-shadow: 0 0 12px #68aeff; }
 .hud-frame { inset: 14px; }
-.actions, .station-nav, .station, .scene-error { position: absolute; z-index: 7; }
+.actions, .station-nav, .station, .lobby, .scene-error { position: absolute; z-index: 7; }
 .actions { top: 26px; right: var(--edge); }
-.focused > :is(.mission,.station,.station-nav,.hint-text,#exo-labels,.scrim,.hud-frame,.grain,.scale-note) { display: none; }
+.focused > :is(.mission,.lobby,.station,.station-nav,.hint-text,#exo-labels,.scrim,.hud-frame,.grain,.scale-note) { display: none; }
 .focused .focus-toggle { opacity: .55; }
 .focused .focus-toggle:is(:hover,:focus-visible) { opacity: 1; }
 .focus-toggle[aria-pressed=false] .shut, .focus-toggle[aria-pressed=true] .open { display: none; }
 .scene-error { top: 25%; left: 18%; width: 42%; line-height: 1.8; font-size: 14px; text-align: center; }
-.station-nav, .station {
+.station-nav, .station, .lobby {
   top: 50%; transform: translateY(-50%); max-height: calc(100dvh - 172px); overflow-y: auto;
   overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #8297ae55 transparent;
 }
@@ -104,6 +104,7 @@ button:focus-visible, a:focus-visible, .image-view:focus-visible { outline: 2px 
 [data-body=neptune] { --planet: #4277de; }
 .nav-item.is-moon { padding-left: 28px; min-height: 34px; font-size: 12px; }
 .nav-item.is-moon i { width: 8px; height: 8px; }
+.nav-item[data-body=home] i { background: conic-gradient(from -45deg,#ffd9a0 25%,#9fd0ff 0 50%,#ffb58a 0 75%,#c9b8ff 0); border-radius: 4px; box-shadow: none; }
 .nav-item:first-child { margin-bottom: 10px; }
 .nav-item:first-child::after { content: ''; position: absolute; inset: auto 12px -5px 10px; border-bottom: 1px solid #ffffff21; }
 .station { right: var(--edge); width: var(--panel); }
@@ -143,7 +144,7 @@ button:focus-visible, a:focus-visible, .image-view:focus-visible { outline: 2px 
   .hud-frame, .hint-text, .scale-note, .mission-sub, .mission-sep { display: none; }
   .mission { top: 18px; }
   .actions { top: 6px; }
-  .station-nav, .station { top: 52px; transform: none; max-height: calc(100dvh - 60px); }
+  .station-nav, .station, .lobby { top: 52px; transform: none; max-height: calc(100dvh - 60px); }
   .nav-item { gap: 9px; font-size: 12px; }
   .heading h1 { font-size: 27px; }
   .blurb { margin: 9px 0 14px; font-size: 12px; }
@@ -166,7 +167,7 @@ button:focus-visible, a:focus-visible, .image-view:focus-visible { outline: 2px 
   }
   .nav-item, .nav-item.is-moon { padding-inline: 11px; font-size: 13px; min-height: 40px; gap: 8px; border-radius: 25px; flex: none; }
   .nav-item[aria-current=true] { background: #78b6ff22; box-shadow: inset 0 0 0 1px #88baff66; }
-  /* The way to the black hole, the birthday and time travel stays in sight. */
+  /* The way back to the lobby stays in sight. */
   #exo-root .station-nav { scroll-padding-left: 110px; }
   #exo-root .nav-item:first-child {
     margin: 0; position: sticky; left: 0; z-index: 1; padding: 0 20px 0 var(--edge); border-radius: 0;
@@ -219,15 +220,50 @@ button:focus-visible, a:focus-visible, .image-view:focus-visible { outline: 2px 
 .record-meta, .pager { font: 12px/1.7 var(--mono); color: #9ac8ff; letter-spacing: .1em; white-space: pre-wrap; }
 .viewer .close { font: 26px system-ui; }
 .stage { position: relative; background: black; display: grid; place-items: center; overflow: hidden; font-size: 13px; }
-.stage.loading::before { content: '촬영 기록 불러오는 중…'; }
+/* Only a slow connection gets to read this. */
+.stage.loading::before { content: '촬영 기록 불러오는 중…'; z-index: 1; padding: 8px 14px; border-radius: 20px; background: #06090ea8; opacity: 0; animation: late .2s .5s forwards; }
+@keyframes late { to { opacity: 1; } }
 .stage video, .image-view { position: absolute; inset: 0; width: 100%; height: 100%; }
-.image-view { user-select: none; touch-action: none; }
+.image-view { user-select: none; touch-action: none; overflow: hidden; outline: none; opacity: 0; transition: opacity .22s; }
+.image-view.shown, .image-view.leaving { opacity: 1; }
+.image-view.leaving { pointer-events: none; transition: none; }
+.image-view img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; pointer-events: none; }
+/* Points at something too small to recognise by itself. */
+.here { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; pointer-events: none; font-size: 13px; white-space: nowrap; text-shadow: 0 1px 4px #000; transition: opacity .5s; }
+.here.seen { opacity: 1; }
+.here::before { content: ''; position: absolute; width: 44px; height: 44px; left: -22px; top: -22px; border: 1px solid #bfe0ffb0; border-radius: 50%; }
+.here { text-indent: 32px; line-height: 0; }
 .image-view.draggable { cursor: grab; }
 .image-view.draggable:active { cursor: grabbing; }
 .zoom, .pan-hint, .sound { position: absolute; background: #06090edb; padding: 0 16px; font-size: 13px; }
 .zoom { right: 4vw; top: 16px; }
 .pan-hint { left: 4vw; top: 16px; line-height: 40px; border-radius: 24px; pointer-events: none; }
 .sound { bottom: 18px; }
+.pan-hint { transition: opacity .4s; }
+.pan-hint.done { opacity: 0; }
+.viewer.bare :is(header, footer, .zoom) { display: none; }
+.viewer.bare[open] { grid-template-rows: minmax(0,1fr); }
+/* A panorama takes the whole screen; the words lie over it and step aside. */
+.viewer.around .stage { grid-area: 1 / 1 / -1 / 2; }
+.viewer.around :is(header, footer) { z-index: 1; grid-column: 1; pointer-events: none; text-shadow: 0 1px 6px #000c; }
+.viewer.around header { grid-row: 1; padding-bottom: 40px; background: linear-gradient(#03060bc7, transparent); }
+.viewer.around footer { grid-row: 3; padding-top: 70px; background: linear-gradient(transparent, #03060bb8 55%, #03060be0); }
+.viewer.around .credits { color: #c3cedd; }
+.viewer.around :is(button, a) { pointer-events: auto; }
+.viewer.around .zoom { top: calc(max(14px, env(safe-area-inset-top)) + 58px); }
+.viewer.around .sound { bottom: auto; left: 4vw; top: calc(max(14px, env(safe-area-inset-top)) + 54px); }
+.viewer.around .pan-hint { left: 50%; top: 44%; translate: -50% 0; }
+.viewer.around :is(header, footer, .zoom, .sound) { transition: opacity .5s; }
+.viewer.around.hushed :is(header, footer, .zoom, .sound, .pan-hint) { opacity: 0; }
+.viewer.around.hushed :is(header, footer) *, .viewer.around.hushed :is(.zoom, .sound) { pointer-events: none; }
+.viewer.around.hushed .image-view:not(:active) { cursor: none; }
+.viewer.around .sound:not(.on) { animation: beckon 1.6s 1s 2; }
+@media (max-width: 720px) { .viewer.around :is(.zoom, .sound) { translate: 0 14px; } }
+@media (max-height: 560px) {
+  .viewer.around[open] { grid-template-rows: auto minmax(0,1fr) auto; }
+  .viewer.around footer { padding-top: 26px; }
+}
+@keyframes beckon { 50% { border-color: #bfe0ff; box-shadow: 0 0 0 7px #bfe0ff24; } }
 .caption { max-width: 80ch; word-break: keep-all; }
 .caption h2 { font-size: clamp(20px, 2vw, 32px); font-weight: 500; }
 .caption p { color: #c6d2e1; margin: 6px 0 10px; line-height: 1.6; font-size: 15px; }
@@ -261,6 +297,13 @@ button:focus-visible, a:focus-visible, .image-view:focus-visible { outline: 2px 
   .viewer .visit { height: 30px; }
 }
 
+/* The end of the landing leads on to the place it landed. */
+.stage video { transition: opacity .8s; }
+.stage.ended video { opacity: .28; }
+.viewer .ended .visit { inset: 50% auto auto 50%; translate: -50% -50%; height: 58px; padding: 0 30px; border-radius: 32px; font-size: 17px; white-space: nowrap; overflow: hidden; }
+.ended .visit::after { content: ''; position: absolute; inset: auto 0 0; height: 3px; background: #bfe0ff; transform-origin: 0 0; animation: carry var(--wait) linear both; }
+@keyframes carry { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .ended .visit::after { display: none; } .viewer.around .sound { animation: none; } }
 .filmstrip:not([hidden]) { display: flex; gap: 5px; }
 .pager span { display: none; }
 .viewer .filmstrip button { border-radius: 5px; overflow: hidden; width: 48px; padding: 0; opacity: .6; }
@@ -366,3 +409,68 @@ canvas.image-view { display: block; }
   .notice { bottom: calc(var(--sheet-height,245px) + 52px); }
 }
 @media (max-height: 560px) { .player { bottom: 6px; } .viewer button.sound { height: 38px; bottom: 5px; } .date-bar { bottom: 8px; } }
+
+/* The lobby: the trips worth starting with, over the turning Earth. */
+#exo-root.lobbying { --panel: clamp(330px,35vw,540px); }
+.lobbying .station, #exo-root:not(.lobbying) .lobby { display: none; }
+.mission-row { letter-spacing: inherit; text-align: left; }
+.mission-row:hover .mission-title { color: #bfe0ff; }
+.lobby { right: var(--edge); width: var(--panel); }
+.lobby h2 { font-size: clamp(27px,2.5vw,40px); font-weight: 500; letter-spacing: -.045em; margin-bottom: clamp(12px,2.2dvh,22px); word-break: keep-all; }
+.posters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.poster {
+  position: relative; overflow: hidden; height: clamp(84px,13.5dvh,132px); border-radius: 12px; text-align: left; isolation: isolate;
+  background: #0d1420; box-shadow: inset 0 0 0 1px #ffffff24;
+}
+.poster.big { height: clamp(150px,31dvh,310px); }
+.poster img { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; transition: transform .7s cubic-bezier(.2,.7,.2,1); }
+.poster.big img { object-position: 50% 30%; }
+.poster:is(:hover,:focus-visible) img { transform: scale(1.06); }
+.poster::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff24; transition: box-shadow .25s; }
+.poster:is(:hover,:focus-visible)::after { box-shadow: inset 0 0 0 1.5px #bfe0ff; }
+.poster span { position: absolute; inset: auto 0 0; padding: 34px 14px 11px; background: linear-gradient(transparent,#04060ca8 55%,#04060cd9); text-shadow: 0 1px 6px #000a; word-break: keep-all; }
+.poster strong { display: block; font-size: 14px; font-weight: 600; }
+.poster small { display: block; margin-top: 3px; font-size: 12px; color: #c3cfdf; }
+.poster.big strong { font-size: clamp(16px,1.35vw,20px); }
+.poster.big small { font-size: 13px; }
+.poster.seen small::after { content: '\2060\00a0✓'; }
+.more { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 14px; font-size: 13px; color: #9aa8bb; }
+.more b { color: #dbe6f5; font-weight: 500; font-variant-numeric: tabular-nums; }
+.surprise { height: 40px; padding: 0 18px; border-radius: 22px; border: 1px solid #ffffff40; background: #0a101bcc; color: var(--c-text); font-size: 13px; }
+.surprise:hover { border-color: var(--c-accent); color: #bfe0ff; }
+.flat .lobby { opacity: .45; }
+@media (max-height: 670px) and (min-width: 821px), (orientation: landscape) and (max-height: 520px) {
+  #exo-root.lobbying { --panel: clamp(300px,44vw,480px); }
+  .lobby h2 { font-size: 20px; margin-bottom: 8px; }
+  .poster { height: 74px; }
+  .poster.big { height: clamp(120px,36dvh,190px); }
+  .poster span { padding: 24px 10px 8px; }
+  .more { margin-top: 8px; padding-bottom: 8px; }
+}
+@media (max-width: 820px) and (min-height: 521px), (orientation: portrait) and (max-width: 1024px) {
+  .lobby {
+    inset: auto 0 0; width: auto; max-height: none; transform: none; overflow: visible;
+    padding: 26px 0 max(14px,env(safe-area-inset-bottom)); background: linear-gradient(transparent,#04070eeb 37px,#04070e 100%);
+  }
+  .lobby h2 { font-size: 24px; margin: 0 var(--edge) 12px; }
+  /* A shelf to swipe through; the cut edge says there is more. */
+  .posters { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-left: var(--edge); padding-inline: var(--edge); scrollbar-width: none; }
+  .poster, .poster.big { flex: none; scroll-snap-align: start; width: min(43vw,230px); height: clamp(170px,28dvh,270px); }
+  .poster.big { width: min(56vw,300px); }
+  .poster strong, .poster.big strong { font-size: 15px; }
+  .poster small, .poster.big small { font-size: 12px; }
+  .more { margin: 12px var(--edge) 0; }
+}
+@media (prefers-reduced-motion: reduce) { .poster img { transition: none; } }
+
+/* A trip on its way: its picture out of focus, sharpening into the trip itself. */
+.explore .wait { grid-area: 2/1; position: relative; z-index: 3; overflow: hidden; display: grid; place-content: center; justify-items: center; gap: 18px; background: #050810; transition: opacity .45s; }
+.explore .workspace { grid-area: 2/1; }
+.explore .wait[hidden] { display: none; }
+.wait.gone { opacity: 0; pointer-events: none; }
+.wait img { position: absolute; inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); object-fit: cover; filter: blur(22px) brightness(.5); }
+.wait p { position: relative; font-size: clamp(20px,2.4vw,32px); font-weight: 500; letter-spacing: -.03em; text-shadow: 0 2px 14px #000; }
+.wait i { position: relative; width: 150px; height: 2px; border-radius: 2px; overflow: hidden; background: #ffffff2b; }
+.wait i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg,transparent,#dcecff,transparent); animation: exoWait 1.3s ease-in-out infinite; }
+@keyframes exoWait { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .wait i::after { animation-duration: 4s; } .wait { transition: none; } }

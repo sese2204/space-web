@@ -1,14 +1,15 @@
 import * as T from 'three';
-import { stars, clamp, smooth } from './voyage.js';
-import { world } from './lightride.js';
+import { stars, clamp, smooth, random } from './voyage.js';
+import { turnTo, world } from './lightride.js';
 import { LIGHTS_GLSL, cityMaps } from './dusk.js';
 import { observations } from './observations.js';
 import { fieldNotes } from './field-notes.js';
-import { plumes } from './plume.js';
+import { grain, plumes, storm } from './plume.js';
 
 const common = `
 uniform vec2 screen, pan;
-uniform float t, progress;
+uniform float t, progress, match; // match: 1 stands where the photograph was taken
+uniform vec3 frame;  // the photograph's pixel in the middle, and how many span the view
 float hash(vec2 p){
   vec3 a=fract(p.xyx*.1031);
   a+=dot(a,a.yzx+33.33);
@@ -31,6 +32,14 @@ vec3 sky(vec2 p){
 }
 vec2 fold(vec2 q,vec2 lo,vec2 hi){ return hi-abs(hi-lo-abs(q-lo)); }
 `;
+// PIA19400, in its own pixels: where the sun is, and the two skylines under it
+// every 50 pixels. `low` is the height, and `scale` the size, they take here.
+const floats = (list) => list.map((n) => n.toFixed(1)).join();
+const SUNSET = {
+  at: 0.72, low: (0.3 - 0.43 * 0.72).toFixed(5), scale: 0.00099, sun: ['463.6', '636.1'],
+  far: floats([684, 689, 694, 699, 695, 689, 689, 684, 676, 665, 655, 645, 634, 624, 616, 615, 619, 614, 609, 611, 617, 622, 624, 618, 605, 591, 581, 583]),
+  brow: floats([775, 781, 786, 792, 799, 806, 812, 819, 826, 833, 841, 849, 855, 859, 864, 868, 870, 870, 869, 866, 865, 864, 864, 862, 860, 858, 858, 861]),
+};
 const scenes = {
   sun: `
     float h=p.y+.12+.22*p.x*p.x;
@@ -47,12 +56,14 @@ const scenes = {
     col+=vec3(1.-exp(-v*2.6),1.-exp(-v*v*.36),1.-exp(-v*v*.075));
   `,
   mars: `
+    const float FAR[28]=float[28](${SUNSET.far}), BROW[28]=float[28](${SUNSET.brow});
+    p=mix(p,vec2(.085,${SUNSET.low})+(vec2(frame.x,-frame.y)-vec2(${SUNSET.sun[0]},-${SUNSET.sun[1]})+p*frame.z)*${SUNSET.scale},match);
     float set=progress*.43;
     vec2 d=p-vec2(.085,.3-set);
     float r=length(d), ground=-.5*screen.y/min(screen.x,screen.y);
     float low=smoothstep(.42,-.12,p.y), after=smoothstep(.62,1.,progress);
     float haze=fbm(p*vec2(2.2,8.)+vec2(t*.03,0.));
-    vec3 far=mix(vec3(.45,.37,.32),vec3(.8,.62,.46),low)*(.9+.2*haze);
+    vec3 far=mix(vec3(.43,.38,.345),vec3(.73,.6,.48),low)*(.9+.2*haze);
     // Fine dust scatters blue light forwards, so the glow hugs the sun.
     vec3 air=mix(far,vec3(.5,.68,.86),.92*exp(-r*2.7));
     air+=vec3(.5,.72,.95)*(.42*exp(-r*7.)+.3*exp(-r*22.));
@@ -60,24 +71,28 @@ const scenes = {
     air+=vec3(.12,.24,.42)*after*exp(-length(p*vec2(1.,2.1)-vec2(.085,-.19))*3.4);
     col=air+vec3(1.,.99,.96)*1.3*(1.-smoothstep(.0135,.0165,r));
     vec3 veil=mix(far,vec3(.5,.62,.74),.55*exp(-abs(p.x-.085)*3.))*mix(.92,.36,after);
-    for(int i=0;i<4;i++){
-      float k=float(i), f=1.8+k*1.5;
-      float line=-.055-k*.034-k*k*.007+(.12-.017*k)*(fbm(vec2(p.x*f+k*7.3,k*3.1))-.5)+.006*fbm(vec2(p.x*42.,k));
-      float in1=smoothstep(.0018,-.0018,p.y-line);
-      float shade=.8+.35*fbm(vec2(p.x*(12.+k*9.),(line-p.y)*(34.-k*3.)+k));
-      vec3 rock=mix(veil,vec3(.27,.165,.115)*mix(1.,.34,after)*shade,.32+.21*k);
-      col=mix(col,rock,in1);
-    }
-    // The plain in front of us, with half-buried stones.
-    float h=p.y+.215-.02*fbm(vec2(p.x*5.,2.));
+    // Both skylines are read off Curiosity's own photograph; past its edges
+    // they carry on as low hills.
+    vec2 at=vec2(${SUNSET.sun[0]},0.)+(p-vec2(.085,${SUNSET.low}))/${SUNSET.scale}*vec2(1.,-1.);
+    float row=clamp(at.x/50.,0.,26.999), past=max(0.,abs(at.x-672.)-672.)*${SUNSET.scale};
+    int i=int(row); float k=smoothstep(0.,1.,fract(row));
+    float rough=fbm(vec2(p.x*60.,3.))-.49, roll=(fbm(vec2(p.x*3.7,8.))-.49)*min(1.,past*4.);
+    float line=${SUNSET.low}-(mix(FAR[i],FAR[i+1],k)-${SUNSET.sun[1]})*${SUNSET.scale}+.004*rough+.09*roll;
+    float brow=${SUNSET.low}-(mix(BROW[i],BROW[i+1],k)-${SUNSET.sun[1]})*${SUNSET.scale}+.003*rough-.05*roll;
+    float deep=clamp((line-p.y)/max(.02,line-brow),0.,1.);
+    float shade=.84+.32*fbm(vec2(p.x*13.+(line-p.y)*8.,(line-p.y)*31.));
+    vec3 rock=mix(veil,vec3(.27,.175,.125)*mix(1.,.34,after)*shade,.36+.42*deep);
+    col=mix(col,rock,smoothstep(.0018,-.0018,p.y-line));
+    // The slope we stand on, with half-buried stones.
+    float h=p.y-brow;
     if(h<0.){
       float z=.1/(-h+.012);
       vec2 g=vec2((p.x-.02)*z*9.,z*9.);
       float sand=fbm(g*.8)*.6+fbm(g*3.7)*.4;
-      vec3 soil=vec3(.42,.25,.165)*(.5+.9*sand);
+      vec3 soil=vec3(.36,.22,.15)*(.42+.85*sand);
       soil*=.8+.5*smoothstep(.35,.75,fbm(g*vec2(9.,5.)));
-      soil=mix(soil,veil*.55,exp(h*17.)*.75);
-      col=mix(soil*mix(1.,.36,after),col,smoothstep(-.002,.0,h));
+      soil=mix(soil,veil*.42,exp(h*17.)*.6);
+      col=mix(soil*mix(.82,.3,after),col,smoothstep(-.002,.0,h));
     }
   `,
 };
@@ -315,10 +330,14 @@ const redSpot = `
   float aspect=screen.x/screen.y;
   float wide=min(940.,1590./max(aspect,1.))*(.84-.27*progress);
   vec2 focus=mix(vec2(1080.,800.),vec2(1010.,690.),progress);
-  // A tall screen sees past the photograph, so its cloud bands are folded back.
-  if(aspect<1.){ wide*=.85; focus.y=mix(803.,745.,progress); }
+  // A tall screen sees past the photograph: its bands are folded back there,
+  // and darkened before the fold can be read as a second storm.
+  if(aspect<1.){ wide*=.74; focus.y=mix(803.,745.,progress); }
+  wide=mix(wide,frame.z,match); focus=mix(focus,frame.xy,match);
   vec2 q=focus+vec2(p.x,-p.y)*wide;
   vec2 lo=vec2(262.,322.), hi=vec2(1890.,1285.);
+  vec2 over=max(max(lo-q,q-hi),0.);
+  float past=aspect<1.?max(over.x,over.y):0.;
   q=fold(q,lo,hi);
   vec2 e=(q-vec2(1010.,690.))/vec2(440.,232.);
   float r=length(e);
@@ -326,7 +345,8 @@ const redSpot = `
   // Screen-down pixels: anticlockwise rotation, with jets to either side.
   vec2 flow=vec2(e.y*440.,-e.x*232.)*spin*.34;
   flow.x+=sign(e.y)*52.*smoothstep(1.,2.1,abs(e.y))*(1.-spin);
-  q+=9.*spin*(vec2(noise(q*.011+t*.17),noise(q*.011+9.-t*.15))-.5);
+  flow*=1.-match;
+  q+=9.*(1.-match)*spin*(vec2(noise(q*.011+t*.17),noise(q*.011+9.-t*.15))-.5);
   float a=fract(t*.105), b=fract(t*.105+.5);
   vec2 full=vec2(2200.,1597.);
   vec2 qa=fold(q-flow*(a-.5),lo,hi)/full, qb=fold(q-flow*(b-.5),lo,hi)/full;
@@ -336,49 +356,26 @@ const redSpot = `
   col=mix(vec3(l),col,.86);
   col=mix(col,col*vec3(1.1,.83,.72),1.-smoothstep(.62,1.08,r));
   col=pow(max(col,0.),vec3(1.35))*1.12;
-  col*=.9+.2*noise(q*.004-t*.05);
-`;
-// Voyager 2's closest face-on view, carried along the spot's own rotation.
-const darkSpot = `
-  float aspect=screen.x/screen.y;
-  float tall=(aspect>1.?600.:700.)*(1.-.36*progress);
-  vec2 focus=mix(vec2(352.,345.),vec2(345.,335.),progress);
-  vec2 q=focus+vec2(p.x,-p.y)*tall;
-  vec2 e=(q-vec2(345.,318.))/vec2(243.,138.);
-  float r=length(e);
-  float spin=exp(-pow(max(0.,r-.55),2.)*3.4)*smoothstep(0.,.5,r);
-  vec2 flow=vec2(e.y*243.,-e.x*138.)*spin*.3;
-  flow.x-=(20.+16.*sin(q.y*.03))*(1.-spin); // the fastest winds known blow westward
-  q+=4.*(vec2(noise(q*.02+t*.2),noise(q*.02+9.-t*.17))-.5);
-  float a=fract(t*.1), b=fract(t*.1+.5);
-  vec2 full=vec2(700.,852.);
-  vec2 qa=(q-flow*(a-.5))/full, qb=(q-flow*(b-.5))/full;
-  vec3 ca=texture2D(photo,vec2(qa.x,1.-qa.y)).rgb, cb=texture2D(photo,vec2(qb.x,1.-qb.y)).rgb;
-  vec3 c=mix(ca,cb,abs(2.*a-1.));
-  // Beyond the frame the photograph dissolves into plain blue haze.
-  vec2 rim=smoothstep(vec2(0.),vec2(110.,70.),q)*smoothstep(vec2(0.),vec2(110.,90.),full-q);
-  c=mix(vec3(.36,.47,.84),c,rim.x*rim.y);
-  float white=smoothstep(.6,.93,c.g);
-  float dark=smoothstep(.56,.33,dot(c,vec3(.3,.4,.3)));
-  float wisp=fbm(vec2(q.x*.012+t*.05,q.y*.075));
-  col=mix(vec3(.11,.31,.8),vec3(.035,.085,.34),dark)*(.5+.8*c.b)*(.86+.3*wisp);
-  col+=vec3(.05,.16,.3)*smoothstep(.45,.8,wisp)*(1.-dark);
-  col=mix(col,vec3(.86,.95,1.),white*.9);
-  col*=1.08-.42*dot(p,p);
+  col*=mix(.9+.2*noise(q*.004-t*.05),1.,match);
+  // Beside the photograph the scene ends where the photograph does.
+  col=mix(col,vec3(.004,.012,.035),mix(smoothstep(0.,95.,past),step(.01,past),match));
 `;
 // Cassini's polar projection wrapped back onto the globe it came from.
 const hexagon = `
   float s=progress*progress*(3.-2.*progress);
   float lean=mix(.5,1.2,s), far=mix(3.3,1.5,s);
   vec3 eye=vec3(0.,-cos(lean),sin(lean))*far;
-  vec3 look=normalize(vec3(0.,mix(.34,.0,s),-.06)-eye), side=vec3(1.,0.,0.), up=cross(side,look);
+  // Straight down the axis, the hexagon's corners fall on the projection's.
+  lean=mix(lean,1.5708,match); far=mix(far,.98*frame.z/394.-.107,match);
+  eye=vec3(0.,-cos(lean),sin(lean))*far;
+  vec3 look=normalize(vec3(0.,mix(.34,.0,s)*(1.-match),-.06)-eye), side=vec3(1.,0.,0.), up=cross(side,look);
   vec3 ray=normalize(look*1.25+side*p.x+up*p.y);
   const float R=2.92; vec3 c0=vec3(0.,0.,-R);
   vec3 oc=eye-c0; float b0=dot(oc,ray), disc=b0*b0-dot(oc,oc)+R*R;
   if(disc>0.){
     vec3 n=normalize(oc+ray*(-b0-sqrt(disc)));
     float polar=acos(clamp(n.z,-1.,1.))/.349, turn=atan(n.y,n.x);
-    float w=.95*exp(-polar*polar*70.)+.3*exp(-polar*polar*5.)+.2*exp(-pow((polar-.78)*9.,2.));
+    float w=.95*exp(-polar*polar*70.)+.3*exp(-polar*polar*5.)+.2*exp(-pow((polar-.78)*9.,2.)); w*=1.-match;
     float a=fract(t*.075), b=fract(t*.075+.5);
     float ta=turn+w*(a-.5)*3., tb=turn+w*(b-.5)*3.;
     float keep=min(polar,.955)*.4935;
@@ -445,7 +442,11 @@ vec4 craters(vec2 at,float px){
 function moonGround(sun) {
   const columns = 420, rows = 420, spread = 1.45, place = [], index = [];
   for (let j = 0; j <= rows; j++)
-    for (let i = 0; i <= columns; i++) place.push((i / columns * 2 - 1) * spread, 0.12 * (7.4 / 0.12) ** (j / rows), 0);
+    for (let i = 0; i <= columns; i++) {
+      // Closer together ahead, where a long lens looks.
+      const u = i / columns * 2 - 1;
+      place.push(u * (0.2 + 0.8 * u * u) * spread, 0.12 * (7.4 / 0.12) ** (j / rows), 0);
+    }
   for (let j = 0; j < rows; j++)
     for (let i = 0; i < columns; i++) {
       const a = j * (columns + 1) + i, b = a + columns + 1;
@@ -488,44 +489,201 @@ function moonGround(sun) {
   return ground;
 }
 
-function earthrise({ scene, camera, state, info, item, light, record }) {
-  // The sun stands high, so Earth shows a half phase as it did in 1968.
-  const sun = new T.Vector3(0.5, 0.66, 0.56).normalize();
+// as08-14-2383, in its own pixels: the middle of Earth's disc and its width.
+const DISC = { at: [1090, 1026], width: 287 };
+const LENS = 0.95; // degrees across half of Earth's disc from the Moon
+const TILT = 0.112; // how far the horizon slopes in the photograph
+
+function earthrise({ scene, camera, canvas, state, info, item, light }) {
+  const rad = T.MathUtils.degToRad, Z = new T.Vector3(0, 0, 1);
+  // From the horizon to Earth's middle is 1.76 discs in the photograph.
+  const level = rad(-19.9 + 1.76 * 2 * LENS);
+  const shot = new T.Quaternion().setFromEuler(new T.Euler(level, 0, TILT, 'YXZ'));
+  // The Sun's direction and Earth's face are those of 24 December 1968, 16:38
+  // UT, with the west of the globe up as Apollo 8 saw it.
+  const seen = (angle, away) => new T.Vector3(Math.sin(away) * Math.cos(angle), Math.sin(away) * Math.sin(angle), Math.cos(away)).applyQuaternion(shot);
+  const sun = seen(rad(73), rad(67));
   const earth = world('earth', sun),
     moon = moonGround(sun),
     sky = stars();
-  earth.group.rotation.set(0.35, 0, -0.5);
-  earth.group.scale.setScalar(21);
+  turnTo(earth.body, -9.8, -0.4, seen(0, 0), seen(rad(-38), Math.PI / 2));
+  const surface = earth.mesh.material;
+  // The long lens asks for the sharper map, which also comes with the site.
+  surface.map = new T.TextureLoader().load('./media/maps/earth.webp');
+  surface.map.colorSpace = T.SRGBColorSpace;
+  surface.map.anisotropy = 8;
+  const relief = surface.normalMap;
+  surface.normalMap = null;
+  surface.shininess = 60;
+  surface.specular.set(0x1c2836); // a glint, not a broad sheen
   sky.position.y = 1;
   scene.add(earth.group, moon, sky);
   camera.position.set(0, 1, 0);
-  light.intensity = 5.6;
+  light.intensity = 13;
   light.position.copy(sun).multiplyScalar(100);
   scene.children.find((o) => o.isHemisphereLight).intensity = 0.1;
+  const wide = Math.tan(rad(camera.fov / 2)), own = new T.Quaternion(), turn = new T.Euler();
+  /** Trades the wide view for the astronauts' long lens, by `m`. */
+  function lens(m) {
+    const { clientWidth: w, clientHeight: h } = canvas, { x, y, scale } = state.print || { x: 0, y: 0, scale: 1 };
+    const long = (h * Math.tan(rad(LENS))) / (scale * DISC.width);
+    camera.fov = T.MathUtils.radToDeg(2 * Math.atan(wide * (long / wide) ** m));
+    if (m) camera.setViewOffset(w, h, (w / 2 - x - DISC.at[0] * scale) * m, (h / 2 - y - DISC.at[1] * scale) * m, w, h);
+    else camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+  }
   return {
     duration: 24,
     pan: 0.6,
-    tilt: [-0.3, 0.4],
-    record,
+    tilt: [-0.3, 0.15], // the Moon's edge never leaves the view
+    photo: {
+      record: observations.moon[0], size: [1920, 1920], focus: [1090, 1230], at: 0.86,
+      scene: '지형은 연출 · 지구의 방향은 계산',
+      note: '망원 렌즈로 당겨 지구를 실제 크기 비율로 맞췄습니다. 1968년 12월 24일, 아폴로 8호가 본 지구와 햇빛의 방향입니다.',
+    },
     update(p) {
-      const rise = T.MathUtils.degToRad(-26 + 18.5 * smooth(p, 0, 0.86));
-      earth.group.position.set(6, 1 + 300 * Math.sin(rise), -300 * Math.cos(rise));
-      earth.body.rotation.y = 2.6 + p * 0.5;
+      const m = state.match || 0;
+      const rise = T.MathUtils.lerp(rad(-26 + 18.5 * smooth(p, 0, 0.86)), level, m);
+      earth.group.position.set(6 * (1 - m), 1 + 300 * Math.sin(rise), -300 * Math.cos(rise));
+      // Drawn four times too large for the wide view; true to size for the lens.
+      earth.group.scale.setScalar(T.MathUtils.lerp(21, 300 * Math.tan(rad(LENS)), m));
       moon.material.uniforms.along.value = p * 2.6;
-      camera.rotation.set(state.pitch - 0.2, state.yaw, -0.1, 'YXZ');
+      // Until they arrive, empty maps would light the globe from behind and
+      // cover it with black cloud.
+      if (!surface.normalMap && relief.image) {
+        surface.normalMap = relief;
+        surface.needsUpdate = true;
+      }
+      earth.clouds.visible = !!earth.clouds.material.map.image;
+      camera.quaternion.setFromEuler(turn.set(state.pitch - 0.2, state.yaw, TILT, 'YXZ')).slerp(shot, m);
+      lens(m);
       info('달 궤도 · 지형과 축척은 연출', item.title, '달의 지평선 위로 지구가 모습을 드러냅니다.', 'APOLLO 8');
     },
   };
 }
 
-export function build({ scene, camera, canvas, state, info, item, light }) {
+// Dust to scatter on the Great Red Spot. It follows the same flow the picture
+// is moved by, only faster, so a stroke is soon wound into the storm.
+const MOTES = 900, TAIL = 24, LIFE = 15, HURRY = 1.05;
+/** The shader's flow, in the photograph's pixels: anticlockwise, with jets to either side. */
+export function redFlow(x, y) {
+  const a = (x - 1010) / 440, b = (y - 690) / 232, r = Math.hypot(a, b);
+  const spin = Math.exp(-(Math.max(0, r - 0.45) ** 2) * 2.6) * smooth(r, 0, 0.45);
+  return [b * 440 * spin * 0.34 + Math.sign(b) * 52 * smooth(Math.abs(b), 1, 2.1) * (1 - spin), -a * 232 * spin * 0.34];
+}
+function motes({ scene, canvas, uniforms, state, signal }) {
+  const total = MOTES * TAIL, at = new Float32Array(total * 3).fill(-1e4), fade = new Float32Array(total), rng = random(9);
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.BufferAttribute(at, 3));
+  geometry.setAttribute('fade', new T.BufferAttribute(fade, 1));
+  const points = new T.Points(geometry, new T.ShaderMaterial({
+    transparent: true, depthTest: false, depthWrite: false, blending: T.AdditiveBlending,
+    uniforms: { screen: uniforms.screen, pan: uniforms.pan, match: uniforms.match, view: { value: new T.Vector3() } },
+    vertexShader: `uniform vec2 screen, pan; uniform vec3 view; attribute float fade; varying float f;
+      void main(){ f=fade; float side=min(screen.x,screen.y);
+        vec2 p=vec2(position.x-view.x,view.y-position.y)/view.z+pan;
+        gl_Position=vec4(2.*p*side/screen,0.,1.); gl_PointSize=side*(.0022+.0036*fade); }`,
+    fragmentShader: `uniform float match; varying float f;
+      void main(){ float r=length(gl_PointCoord-.5)*2.; gl_FragColor=vec4(vec3(1.,.94,.8)*.62*f*f*(1.-smoothstep(.2,1.,r))*(1.-match),1.); }`,
+  }));
+  points.frustumCulled = false;
+  points.renderOrder = 1;
+  scene.add(points);
+  const list = Array.from({ length: MOTES }, () => ({ age: LIFE, x: 0, y: 0, u: 0, v: 0 }));
+  let next = 0, beat = 0, last = null, invited = false;
+  const view = points.material.uniforms.view.value;
+  function scatter(x, y, u = 0, v = 0, loose = 13) {
+    const a = rng() * 6.283, d = loose * Math.sqrt(rng()), one = list[next], i = next * TAIL;
+    Object.assign(one, { age: rng() * 2, x: x + d * Math.cos(a), y: y + d * Math.sin(a), u: u * (0.6 + 0.8 * rng()), v: v * (0.6 + 0.8 * rng()) });
+    for (let k = 0; k < TAIL; k++) at.set([one.x, one.y], (i + k) * 3);
+    next = (next + 1) % MOTES;
+  }
+  const spot = (e) => {
+    const { left, top, width, height } = canvas.getBoundingClientRect(), side = Math.min(width, height), pan = uniforms.pan.value;
+    return [view.x + ((e.clientX - left - width / 2) / side - pan.x) * view.z, view.y + ((e.clientY - top - height / 2) / side + pan.y) * view.z];
+  };
+  const fingers = new Set(), on = (type, run) => canvas.addEventListener(type, run, { capture: true, signal });
+  on('pointerdown', (e) => {
+    fingers.add(e.pointerId);
+    last = fingers.size === 1 ? { at: spot(e), time: e.timeStamp } : null;
+    if (last) for (let i = 0; i < 26; i++) scatter(...last.at, 0, 0, 26);
+  });
+  // One finger scatters dust instead of moving the picture; two still zoom.
+  on('pointermove', (e) => {
+    if (!last || !fingers.has(e.pointerId)) return;
+    e.stopImmediatePropagation();
+    const to = spot(e), dx = to[0] - last.at[0], dy = to[1] - last.at[1], took = Math.max(8, e.timeStamp - last.time) / 1000;
+    const count = Math.min(24, Math.ceil(Math.hypot(dx, dy) / 5));
+    const push = Math.min(1, 420 / Math.max(1, Math.hypot(dx, dy) / took)) * 0.55 / took;
+    for (let i = 0; i < count; i++) scatter(last.at[0] + dx * (i + 1) / count, last.at[1] + dy * (i + 1) / count, dx * push, dy * push);
+    last = { at: to, time: e.timeStamp };
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) on(type, (e) => {
+    fingers.delete(e.pointerId);
+    last = null;
+  });
+  return (dt, focus) => {
+    view.set(...focus);
+    if (state.match) return;
+    if (!invited) {
+      invited = true; // a first stroke shows that dust can lie here
+      for (let i = 0; i < 90; i++) scatter(700 + 300 * (i / 90), 760 + 90 * Math.sin(i / 90 * 1.6));
+    }
+    beat += dt;
+    const shift = beat > 0.03;
+    if (shift) beat %= 0.03;
+    const calm = Math.exp(-1.6 * dt);
+    list.forEach((one, n) => {
+      const i = n * TAIL;
+      if (one.age >= LIFE) return;
+      one.age += dt;
+      const [fx, fy] = redFlow(one.x, one.y), [mx, my] = redFlow(one.x + fx * HURRY * dt / 2, one.y + fy * HURRY * dt / 2);
+      one.x += (mx * HURRY + one.u) * dt;
+      one.y += (my * HURRY + one.v) * dt;
+      one.u *= calm;
+      one.v *= calm;
+      if (shift) at.copyWithin((i + 1) * 3, i * 3, (i + TAIL - 1) * 3);
+      at.set([one.x, one.y], i * 3);
+      const strength = smooth(LIFE - one.age, 0, 3);
+      for (let k = 0; k < TAIL; k++) fade[i + k] = strength * (1 - k / TAIL);
+    });
+    geometry.attributes.position.needsUpdate = geometry.attributes.fade.needsUpdate = true;
+  };
+}
+/** The view redSpot takes: the photograph's pixel in the middle, and its span. */
+function redView(p, aspect) {
+  const wide = Math.min(940, 1590 / Math.max(aspect, 1)) * (0.84 - 0.27 * p);
+  return aspect < 1 ? [1080 - 70 * p, 803 - 58 * p, wide * 0.74] : [1080 - 70 * p, 800 - 110 * p, wide];
+}
+
+// The photograph each scene can be held against, and how it is framed.
+const photos = {
+  mars: {
+    record: fieldNotes.mars, size: [1344, 1080], focus: [560, 600], at: SUNSET.at, scene: '능선은 사진을 본뜸 · 색과 땅은 연출',
+    note: '능선과 태양의 자리를 큐리오시티 사진에 맞췄습니다. 해 둘레만 푸르고 멀어질수록 잿빛이 됩니다.',
+  },
+  jupiter: {
+    record: observations.jupiter[0], size: [2200, 1597], crop: [262, 322, 1890, 1285], keep: [690, 430, 1330, 960], focus: [1010, 851], at: 0,
+    scene: '색을 진하게 하고 흐름을 더함', note: '장면은 이 사진을 움직인 것입니다. 사진 속 대적점은 훨씬 옅은 황토색입니다.',
+  },
+  saturn: {
+    record: observations.saturn[0], size: [1024, 1024], keep: [92, 92, 932, 932], focus: [512, 512], round: 505, at: 0.8,
+    scene: '눈에 보일 법한 색으로 다시 칠함', note: '사진의 보라와 분홍은 입자의 종류를 구분하려고 넣은 색입니다. 여섯 변의 자리는 그대로입니다.',
+  },
+  neptune: {
+    record: observations.neptune[0], size: [700, 852], focus: [350, 350], at: 0,
+    scene: '흐름과 짙은 푸른색은 연출', note: '1989년 보이저 2호가 약 280만 km 밖에서 찍었습니다. 원본 폭이 700픽셀이라 가까이서는 흐릿합니다.',
+  },
+};
+
+export function build({ scene, camera, canvas, state, info, item, light, signal }) {
   const id = item.site;
-  const record = () => fieldNotes[id] || observations[id][0];
-  if (id === 'moon') return earthrise({ scene, camera, state, info, item, light, record });
-  // [shader, photograph it moves, caption]
+  if (id === 'moon') return earthrise({ scene, camera, canvas, state, info, item, light });
+  const record = () => (id === 'earth' ? fieldNotes.earth : observations[id][0]);
+  // [shader, photograph it moves, caption, note]
   const moving = {
-    jupiter: [redSpot, 'PIA00022.webp', '보이저 1호 사진 · 흐름은 연출'],
-    neptune: [darkSpot, 'maps/dark-spot.webp', '보이저 2호 사진 · 흐름과 색은 연출'],
+    jupiter: [redSpot, 'PIA00022.webp', '보이저 1호 사진 · 흐름과 색은 연출', '문지르면 흩뿌린 알갱이가 소용돌이를 타고 돕니다. 실제로는 한 바퀴에 며칠이 걸립니다.'],
+    neptune: [storm.body, 'maps/dark-spot.webp'],
     saturn: [hexagon, 'PIA17652.webp', '카시니 사진 · 흐름과 색은 연출'],
   }[id];
   const plume = { ...plumes, earth: aurora, titan }[id],
@@ -534,6 +692,8 @@ export function build({ scene, camera, canvas, state, info, item, light }) {
   const uniforms = {
     t: { value: 0 },
     progress: { value: 0 },
+    match: { value: 0 },
+    frame: { value: new T.Vector3(0, 0, 1) },
     screen: { value: new T.Vector2() },
     pan: { value: new T.Vector2() },
   };
@@ -544,17 +704,19 @@ export function build({ scene, camera, canvas, state, info, item, light }) {
     photo.wrapT = T.MirroredRepeatWrapping;
     uniforms.photo = { value: photo };
   }
+  if (id === 'neptune') uniforms.grain = { value: grain() };
   // Asked for only when this trip opens, from where the globe gets the same map.
   if (id === 'earth') Object.assign(uniforms, cityMaps());
   const plane = new T.Mesh(
     new T.PlaneGeometry(2, 2),
     new T.ShaderMaterial({
       uniforms,
+      depthWrite: false,
       vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
       fragmentShader:
         (file ? 'uniform sampler2D photo;' : '') +
         common +
-        (plume?.head || '') +
+        (plume?.head || (id === 'neptune' ? storm.head : '')) +
         `
       void main(){
         vec2 p=(gl_FragCoord.xy-.5*screen)/min(screen.x,screen.y)-pan;
@@ -566,6 +728,7 @@ export function build({ scene, camera, canvas, state, info, item, light }) {
   );
   plane.frustumCulled = false;
   scene.add(plane);
+  const drift = id === 'jupiter' && motes({ scene, canvas, uniforms, state, signal });
   // Rain, light and fire keep going while the trip waits; progress only moves
   // the traveller. People who ask for less motion get a still scene.
   const living = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -576,16 +739,22 @@ export function build({ scene, camera, canvas, state, info, item, light }) {
     pan: id === 'jupiter' ? 0.75 : 1.75, // stay inside the photograph
     tilt: id === 'jupiter' ? [-0.7, 0.7] : [-1.4, 1.4],
     record,
+    photo: photos[id],
     update(p, time, dt) {
-      clock = living ? clock + dt : time;
+      const { match = 0, print } = state;
+      clock = living ? clock + dt * (1 - match) : time; // held still beside the photograph
       uniforms.screen.value.set(canvas.width, canvas.height);
       uniforms.pan.value.set(clamp(state.yaw * 0.16, -0.28, 0.28), clamp(-state.pitch * 0.15, -0.21, 0.21));
       uniforms.progress.value = p;
       uniforms.t.value = clock;
+      uniforms.match.value = match;
+      if (match) uniforms.frame.value.set(...print.centre, print.span);
+      if (drift) drift(dt, redView(p, canvas.width / canvas.height));
+      const now = id === 'neptune' && storm.steps.findLast((s) => p >= s[0]);
       info(
-        moving?.[2] || plume?.code || '자연 현상 · 연출',
+        now?.[1] || moving?.[2] || plume?.code || '자연 현상 · 연출',
         item.title,
-        plume?.steps?.findLast((s) => p >= s[0])[1] || plume?.note || item.note + ' · 드래그로 시점 이동', Math.round(p * 100) + '%');
+        now?.[2] || moving?.[3] || plume?.steps?.findLast((s) => p >= s[0])[1] || plume?.note || item.note + ' · 드래그로 시점 이동', Math.round(p * 100) + '%');
     },
   };
 }

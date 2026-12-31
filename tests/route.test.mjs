@@ -5,7 +5,7 @@ import { tripStart, activitiesFor, createExplorer } from '../src/explore.js';
 import { BODIES } from '../src/bodies.js';
 
 test('shared links, old names and plain planet addresses are understood', () => {
-  assert.deepEqual(parse(''), { station: 'earth' });
+  assert.deepEqual(parse(''), { station: 'home' });
   assert.deepEqual(parse('#mars'), { station: 'mars' });
   assert.deepEqual(parse('#trip/earth'), { station: 'earth' });
   assert.deepEqual(parse('#trip/MOON/land/0'), { station: 'moon', trip: 'land/0' });
@@ -29,7 +29,7 @@ test('every activity and photo has an address that leads back to it', () => {
 });
 
 test('each layer is one entry and planets replace each other', () => {
-  const home = layers('', { station: 'earth' }), mars = layers('', { station: 'mars' });
+  const home = layers('', { station: 'home' }), mars = layers('', { station: 'mars' });
   assert.deepEqual(home, ['']);
   assert.deepEqual(mars, ['', 'mars']);
   assert.equal(move(home, home), null);
@@ -83,9 +83,34 @@ test('back lifts one layer at a time and then leaves the site', async () => {
   await b.back();
   assert.deepEqual([shown.at(-1).station, shown.at(-1).trip], ['jupiter', undefined]);
   await b.back();
-  assert.equal(shown.at(-1).station, 'earth');
+  assert.equal(shown.at(-1).station, 'home');
   await b.back();
   assert.equal(b.at, 0);
+});
+
+test('a trip opened in the lobby closes back into the lobby, and Earth is its own entry', async () => {
+  const b = browser(), shown = [], route = createRoute((view) => { shown.push(view); });
+  route.set({ station: 'mars', trip: 'land' });
+  assert.equal(location.hash, '#trip/mars/land');
+  assert.deepEqual(history.state.layers, ['', 'trip/mars/land']);
+  // A reload finds its way back too.
+  assert.equal(createRoute(() => {}).view.from, 'home');
+  route.set({ photo: 'PIA24264' });
+  route.set({ photo: null });
+  await b.settle();
+  assert.equal(location.hash, '#trip/mars/land');
+  await b.back();
+  assert.deepEqual([shown.at(-1).station, shown.at(-1).trip], ['home', undefined]);
+  route.set({ station: 'mars', trip: 'land' });
+  route.set({ trip: null });
+  await b.settle();
+  assert.deepEqual(route.view.station, 'home');
+  assert.equal(location.hash, '');
+  route.set({ station: 'earth' });
+  assert.equal(location.hash, '#earth');
+  route.set({ station: 'home' });
+  await b.settle();
+  assert.equal(b.at, 1);
 });
 
 test('closing by button leaves nothing behind for back to repeat', async () => {
@@ -115,7 +140,7 @@ test('a shared link closes onto its planet, and typed links close what was open'
   assert.deepEqual([shown.at(-1).station, shown.at(-1).trip], ['saturn', undefined]);
   b.type('#nonsense');
   await b.settle();
-  assert.deepEqual([shown.at(-1).station, shown.at(-1).trip, shown.at(-1).lost], ['earth', undefined, true]);
+  assert.deepEqual([shown.at(-1).station, shown.at(-1).trip, shown.at(-1).lost], ['home', undefined, true]);
 });
 
 test('an open card can keep the trip when back is pressed', async () => {

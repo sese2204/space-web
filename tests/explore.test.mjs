@@ -3,8 +3,12 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { BODIES } from '../src/bodies.js';
 import { observations } from '../src/observations.js';
+import { allTrips } from '../src/explore.js';
+import { needs } from '../src/ahead.js';
+import { highlights, surprise } from '../src/lobby.js';
 import { sky, crew, activitiesFor } from '../src/explore.js';
 import { ground, span, cells } from '../src/terrain.js';
+import { unpackHeights } from '../src/elevation.js';
 import { eclipses, position } from '../src/clock.js';
 import { turnPerPixel } from '../src/camera.js';
 import { createTextureQueue } from '../src/textures.js';
@@ -21,8 +25,8 @@ test('the spacecraft and telescope catalogues have full images and thumbnails', 
 });
 
 for (const [id, width] of Object.entries(span)) {
-  test(id + ' elevations are relative to the landing point and match both triangle faces', () => {
-    const grid = new Int16Array(read('maps/' + id + '.bin').buffer);
+  test(id + ' elevations are relative to the landing point and match both triangle faces', async () => {
+    const grid = await unpackHeights(read('maps/' + id + '.dem'), cells + 1);
     assert.equal(grid.length, (cells+1)**2);
     assert.ok(read('maps/' + id + '.webp').length > 0);
     assert.equal(ground(grid,width,0,0), 0);
@@ -110,6 +114,19 @@ test('no globe is black before its map lands, and Earth names the maps its openi
   for (const { id, render } of BODIES) if (render.tex) assert.ok(render.tone > 0, id);
   const { first, tex, night } = BODIES.find((b) => b.id === 'earth').render;
   assert.deepEqual([...first].sort(), [night, tex.map].sort());
+});
+
+test('every highlight and surprise leads to a trip that exists, and a surprise is new while it can be', () => {
+  const trips = allTrips(), id = (t) => t.at + '/' + t.type;
+  assert.equal(trips.length, 24);
+  for (const h of highlights) {
+    assert.ok(trips.some((t) => id(t) === id(h)), h.title);
+    for (const file of needs(h)) assert.ok(readFileSync(new URL('../media/' + file, import.meta.url)).length, file);
+    assert.ok(readFileSync(new URL('../media/poster/' + h.art + '.webp', import.meta.url)).length < 60000);
+  }
+  const seen = new Set(trips.slice(1).map(id));
+  assert.equal(surprise(trips, (t) => seen.has(id(t)), null), trips[0]);
+  for (let i = 0; i < 40; i++) assert.notEqual(surprise(trips, () => true, trips[3]), trips[3]);
 });
 
 test('Jupiter greets a visitor with the Great Red Spot on its sunlit side, coming in', () => {

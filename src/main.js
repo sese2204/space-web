@@ -1,8 +1,10 @@
 import { createHud } from './hud.js';
 import { BODIES, navIndexOfBody } from './bodies.js';
 import { TEX } from './config.js';
-import { createRoute } from './route.js';
+import { createRoute, HOME } from './route.js';
 import { watchContexts } from './context.js';
+import { ahead } from './ahead.js';
+import { highlights } from './lobby.js';
 
 const LOST = '링크를 찾을 수 없어 홈으로 왔어요';
 const NOTICE_MS = 5000, MENU_MS = 2000;
@@ -30,9 +32,12 @@ const route = createRoute((view, before, lost) => {
   hud.show(view);
   if (lost) notify(LOST);
 });
-const plain = route.view.station === 'earth' && !route.view.trip && !route.view.photo && !/^#earth/i.test(location.hash);
+// A shared trip needs its own files before the globe behind it.
+if (route.view.trip) ahead({ at: route.view.station, type: route.view.trip.split('/')[0] });
+const plain = route.view.station === HOME;
 const syncScene = () => scene?.setPaused(!!root.querySelector('dialog[open]'));
-hud = createHud(root, Math.max(0, navIndexOfBody(route.view.station)), {
+const opening = route.view.from || route.view.station;
+hud = createHud(root, Math.max(0, navIndexOfBody(opening === HOME ? 'earth' : opening)), {
   onGo: (i) => scene?.flyTo(i),
   onRecenter: () => scene?.recenter(),
   onRun: (running) => scene?.setRunning(running),
@@ -69,8 +74,13 @@ try {
     onZoomOut: hud.zoomOut,
     onSelectBody: hud.go,
     onDate: hud.showDate,
-    onArrive: reveal,
+    onArrive() {
+      reveal();
+      // Earth is in place: the first card is the likeliest next step.
+      if (plain && !navigator.connection?.saveData) ahead(highlights[0]);
+    },
     intro: plain,
+    asleep: !!root.querySelector('dialog[open]'),
   });
   syncScene();
 } catch (error) {

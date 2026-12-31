@@ -33,11 +33,12 @@ export function dateForm({
   note: quiet = '입력한 날짜는 저장하거나 전송하지 않습니다.',
   wrong = '1905년부터 오늘까지의 날짜를 입력해 주세요.',
   tail,
+  promise = '',
 }) {
   const form = document.createElement('form');
   form.className = 'birth-form';
   form.noValidate = true;
-  form.innerHTML = `<h3 id="birth-ask">${ask}</h3>
+  form.innerHTML = `<h3 id="birth-ask">${ask}</h3>${promise && `<p class="promise">${promise}</p>`}
     <div class="digits" role="group" aria-labelledby="birth-ask">${fields
       .map(
         ([id, unit, size], i) => `<label class="${id}"><input id="birth-${id}" inputmode="numeric" pattern="[0-9]*"
@@ -47,7 +48,7 @@ export function dateForm({
     <button>${action}</button>
     <p role="status"></p>`;
   const inputs = [...form.querySelectorAll('input')],
-    status = form.querySelector('p');
+    status = form.querySelector('[role=status]');
   status.textContent = quiet;
   const value = () => (inputs[0].value.length === 4 && inputs[1].value && inputs[2].value ? joinDate(...parts()) : '');
   const parts = () => inputs.map((i) => i.value);

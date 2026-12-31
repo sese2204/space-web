@@ -3,6 +3,7 @@ import * as T from 'three';
 import { createControls, pads } from './controls.js';
 import { createSeeker, metres } from './seeker.js';
 import { createDeal } from './deal.js';
+import { createBlips } from './blips.js';
 
 const FORWARD = new T.Vector3(0, 0, -1);
 
@@ -100,26 +101,6 @@ export function createDrift({ root, canvas, signal, camera, tool, thrust, top, s
 
 const spent = (s) => (s < 59.95 ? s.toFixed(1) + '초' : s < 60 ? '1분 0초' : Math.floor(s / 60) + '분 ' + Math.floor(s % 60) + '초');
 
-/** Short bells, only while the visitor has sound switched on. */
-function createChime(state, signal) {
-  let audio;
-  signal.addEventListener('abort', () => audio?.close(), { once: true });
-  return (notes) => {
-    if (!state.sound) return;
-    audio ??= new AudioContext();
-    notes.forEach((f, i) => {
-      const tone = audio.createOscillator(), volume = audio.createGain(), t = audio.currentTime + i * 0.09;
-      tone.frequency.value = f;
-      volume.gain.setValueAtTime(0, t);
-      volume.gain.linearRampToValueAtTime(0.09, t + 0.012);
-      volume.gain.exponentialRampToValueAtTime(0.0004, t + 1.1);
-      tone.connect(volume).connect(audio.destination);
-      tone.start(t);
-      tone.stop(t + 1.2);
-    });
-  };
-}
-
 /** Sparks that fly from a thing as it is picked up. */
 function createSparkle(scene, reach) {
   const n = 46, geo = new T.BufferGeometry(), dirs = Array.from({ length: n }, () => new T.Vector3().randomDirection().multiplyScalar(0.3 + Math.random()));
@@ -147,9 +128,10 @@ function createSparkle(scene, reach) {
 
 /** Hides things at a fresh handful of `spots`; an on-screen marker leads to the nearest. */
 export function createHunt({ root, state, scene, camera, signal, tool, spots, name, make, reach, title, restart, veiled }) {
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const stage = root.querySelector('.voyage'), seeker = createSeeker(stage, root.querySelector('canvas'), camera);
   const glow = new T.SpriteMaterial({ color: 0xffc860, transparent: true, blending: T.AdditiveBlending, depthWrite: false, map: halo() });
-  const chime = createChime(state, signal), sparkle = createSparkle(scene, reach);
+  const { chime } = createBlips(state, signal), sparkle = createSparkle(scene, reach);
   stage.insertAdjacentHTML('beforeend', `<div class="glint" aria-hidden="true"></div><div class="tally" aria-hidden="true"></div>
     <div class="finish" role="status" hidden><h3></h3><p></p><div><button class="again">다시 하기</button><button>계속 둘러보기</button></div></div>`);
   const [glint, tally, card] = ['.glint', '.tally', '.finish'].map((s) => stage.querySelector(s)), [again, stay] = card.querySelectorAll('button');
@@ -214,8 +196,8 @@ export function createHunt({ root, state, scene, camera, signal, tool, spots, na
       if (picked) {
         chime(this.done ? [523, 659, 784, 1047] : [784, 1175]);
         tally.textContent = name + ' ' + this.found + '/' + items.length;
-        glint.animate([{ opacity: this.done ? 1 : 0.75 }, { opacity: 0 }], { duration: this.done ? 1500 : 750, easing: 'ease-out' });
-        tally.animate([{ opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1.06, offset: 0.16 }, { opacity: 1, scale: 1, offset: 0.7 }, { opacity: 0, scale: 1 }], { duration: 1500 });
+        if (!calm) glint.animate([{ opacity: this.done ? 1 : 0.75 }, { opacity: 0 }], { duration: this.done ? 1500 : 750, easing: 'ease-out' });
+        tally.animate([{ opacity: 0, scale: calm ? 1 : 0.7 }, { opacity: 1, scale: calm ? 1 : 1.06, offset: 0.16 }, { opacity: 1, scale: 1, offset: 0.7 }, { opacity: 0, scale: 1 }], { duration: 1500 });
       }
       look -= dt;
       if (near && veiled && look <= 0) (hidden = veiled(at, near.o.position)), (look = 0.2);

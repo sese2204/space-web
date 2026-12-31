@@ -39,6 +39,8 @@
   <link rel="modulepreload" href="./src/context.js">
   <link rel="modulepreload" href="./src/journal.js">
   <link rel="modulepreload" href="./src/explore.js">
+  <link rel="modulepreload" href="./src/lobby.js">
+  <link rel="modulepreload" href="./src/ahead.js">
   <link rel="modulepreload" href="./src/archive.js">
   <link rel="modulepreload" href="./src/observations.js">
   <link rel="modulepreload" href="./src/panorama.js">
@@ -65,12 +67,12 @@
     <div class="hud-frame"></div>
 
     <header class="mission">
-      <div class="mission-row">
+      <button class="mission-row" aria-label="Exoscape 첫 화면으로">
         <span class="mission-dot"></span>
         <span class="mission-title">EXOSCAPE</span>
         <span class="mission-sep">/</span>
         <span class="mission-sub">DEEP&nbsp;FIELD&nbsp;NAVIGATION</span>
-      </div>
+      </button>
     </header>
     <div class="actions">
       <button class="focus-toggle" aria-label="전체 화면 (F)" title="전체 화면 (F)" aria-pressed="false">
@@ -82,6 +84,14 @@
     </div>
     <div class="scene-error" role="status" hidden>3D 화면을 불러오지 못했습니다. 천체를 선택하면 촬영 기록을 볼 수 있습니다.</div>
 
+    <section class="lobby" aria-labelledby="lobby-title">
+      <h2 id="lobby-title">어디부터 가 볼까요?</h2>
+      <div class="posters"></div>
+      <div class="more">
+        <button class="surprise">아무 데나 떠나기</button>
+        <span>다녀온 체험 <b class="been"></b></span>
+      </div>
+    </section>
     <nav class="station-nav" aria-label="천체 선택"></nav>
     <section class="station" aria-labelledby="station-title">
       <div class="station-inner">

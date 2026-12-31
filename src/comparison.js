@@ -534,7 +534,7 @@ export function build({ state, info, scene, camera, canvas, light, tool, seek, s
           '대한민국 본토 · 근사 윤곽',
           '화성 위의 한국',
           q < 0.5 ? '같은 축척으로 화성에 올려놓았습니다.' : '뒤로 보이는 협곡은 길이가 4,000 km를 넘는 매리너스 계곡입니다. 서울에서 부산까지는 약 325 km입니다. 드래그해 다른 곳과 비교해 보세요.',
-          '화성 반지름 3,390 km',
+          camera.aspect < 1 ? '반지름 3,390 km' : '화성 반지름 3,390 km',
         );
         return;
       }

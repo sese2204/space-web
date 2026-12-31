@@ -62,7 +62,7 @@ export const observations = {
       audio: { file: 'sol1.mp3', credit: 'NASA/JPL-Caltech/LANL/CNES/CNRS/ISAE-Supaero',
         source: 'https://science.nasa.gov/resource/first-audio-recording-of-sounds-on-mars/' },
     },
-    photo('PIA02982', 'VIKING 1 · 1978', '올림푸스 몬스 정상',
+    photo('PIA02982', 'VIKING 1 · 1978', '올림푸스 몬스',
       '바이킹 1호 궤도선의 사진을 이어 붙인 모자이크입니다. 거대한 순상 화산 한가운데 겹겹이 포개진 칼데라가 보입니다.', jpl, 'olympus'),
     photo('PIA00199', 'VIKING 1', '마리네리스의 지층',
       '마리네리스 협곡의 일부인 칸도르 협곡입니다. 가파른 벽을 따라 켜켜이 쌓인 지층이 드러납니다.', 'NASA/JPL/USGS', 'marineris'),
@@ -91,7 +91,7 @@ export const observations = {
     photo('PIA17652', 'CASSINI · 2013', '북극 위에서 본 육각형',
       '북극 바로 위에서 내려다본 모습으로 다시 투영한 영상입니다. 입자의 종류를 구분하려고 색을 바꿔 표현했습니다.', 'NASA/JPL-Caltech/SSI/Hampton University'),
     photo('PIA17172', 'CASSINI · 2013', '토성의 그림자에서',
-      '태양이 토성 뒤로 숨었을 때 카시니가 촬영한 모자이크입니다. 역광 속에서 희미한 바깥 고리까지 빛납니다.', 'NASA/JPL-Caltech/SSI'),
+      '태양이 토성 뒤로 숨었을 때 카시니가 촬영한 모자이크입니다. 역광 속에서 희미한 바깥 고리까지 빛나고, 오른쪽 아래 고리 사이의 작은 점이 지구입니다.', 'NASA/JPL-Caltech/SSI'),
   ],
   titan: [
     photo('PIA06230', 'CASSINI', '타이탄의 안개',
@@ -120,4 +120,6 @@ export const observations = {
 // Keep new mission photos accessible even if WebGL is unavailable.
 observations.earth.push(fieldNotes.earth, fieldNotes.departure, fieldNotes.dot);
 observations.saturn.push(fieldNotes.saturn, fieldNotes.rings, fieldNotes.flyby);
-for (const id of ['mars','io','enceladus']) observations[id].push(fieldNotes[id]);
+observations.mars.push(fieldNotes.mars);
+// The trips open the first record, so the eruptions themselves come first.
+for (const id of ['io','enceladus']) observations[id].unshift(fieldNotes[id]);

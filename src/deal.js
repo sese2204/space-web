@@ -18,6 +18,24 @@ export const iceSpots = {
   ],
 };
 
+/** On Mars: boulders over two metres wide on ground level enough to park beside. */
+export const rockSpots = {
+  start: [0, 0, 0], count: 4, length: 800,
+  pool: [
+    [-209.7, 0, -43.2], [-61.4, 0, -253.5], [114, 0, 91.6], [202.4, 0, 77.1], [-146.6, 0, -123.6], [-156.5, 0, 226.2], [163.5, 0, -221.8], [84.2, 0, -146.5],
+    [-140, 0, 132.7], [-2.9, 0, 292.3], [-30.2, 0, -137.9], [-43.6, 0, 81.9], [227.4, 0, -50.9], [93.5, 0, -51.3], [106.4, 0, 261.9], [-68, 0, 206.4],
+  ],
+};
+/** On Mars: where a rover at full speed leaves the measured ground longest, and
+    the heading that does it. Found by driving over all of it, and tested. */
+export const hillSpots = [
+  [325, -195, -Math.PI / 2], [199.1, -133.9, -Math.PI * 0.75], [228.9, 61.9, Math.PI / 4], [-197, 2, Math.PI],
+  [-107, -1, -Math.PI / 2], [-168, -79, Math.PI], [-111, 83, Math.PI / 2], [28, 168, 0],
+  [-1, 232, 0], [-196, 79, 0], [-104.9, -259.1, -Math.PI / 4], [75, -277, -Math.PI / 2],
+  [116.9, -50.1, Math.PI / 4], [13, 54, -Math.PI / 2], [-53.1, 140.9, Math.PI / 4], [-188, 282, Math.PI / 2],
+  [218.1, 229.9, -Math.PI / 4], [195, -253, Math.PI / 2], [269, -110, Math.PI / 2], [56, 321, Math.PI],
+];
+
 const SLACK = 0.02; // how far a round may stray from the agreed length
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 

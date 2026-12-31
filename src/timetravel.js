@@ -89,6 +89,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     checked = 0;
   const view = new T.Vector3(0, 0.53, 0.85),
     target = new T.Vector3(),
+    sunAt = new T.Vector3(),
     v = new T.Vector3();
 
   const voyage = root.querySelector('.voyage'),
@@ -291,7 +292,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
   // Slow down around the deepest moment, where seconds matter.
   const local = (p) => {
     const u = p * 2 - 1;
-    if (!event.lunar) return spot.seen.peak + solarPace(u, spot.seen.total);
+    if (!event.lunar) return spot.seen.peak + solarPace(u, spot.seen.total, u < 0 ? spot.seen.before : spot.seen.after);
     return event.peak + Math.sign(u) * Math.abs(u) ** 1.25 * (event.half ?? 150) * 60000;
   };
   function tellSolar(at, view, p) {
@@ -303,6 +304,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     const title = total ? '개기일식' : ring ? '금환일식' : covered > (p < 0.5 ? 0.999 : 0.997) && view.ratio >= 1 ? '다이아몬드 반지' : covered < 0.001 ? (p < 0.5 ? '달이 다가옵니다' : '태양이 돌아왔습니다') : Math.abs(p - 0.5) < 0.01 ? '가장 많이 가려진 순간' : p < 0.5 ? '태양이 가려집니다' : '빛이 돌아옵니다';
     const text = total ? '달이 태양을 완전히 덮었습니다. 이 몇 분 동안만 맨눈에 코로나가 보입니다.'
       : ring ? '달이 조금 멀리 있어 태양을 다 가리지 못하고, 빛의 고리가 남습니다.'
+      : !covered && p > 0.5 ? '달이 태양 앞을 완전히 벗어났습니다. 해를 볼 때는 여전히 태양 필터가 필요합니다.'
         : '태양 면적의 ' + Math.floor(covered * 1000) / 10 + '%가 가려졌습니다. 실제로 볼 때는 반드시 태양 필터가 필요합니다.';
     const k = korean(at);
     info(plain(at) + ' · ' + name + ' · 위치와 크기 계산', title, text, '한국 시각 ' + k.time);
@@ -431,7 +433,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
         b.globe.mesh.rotation.y = spin;
         b.trail.scale.setScalar(r);
         b.trail.rotation.y = longitude;
-        b.mark.position.copy(b.at).y -= b.size * (b.id === 'saturn' ? 1.1 : 1.25);
+        b.mark.position.copy(b.at);
         b.globe.group.visible = b.trail.visible = b.mark.visible = true;
       }
       const facing = Math.atan2(earth.at.z, -earth.at.x), // towards the sun, anticlockwise
@@ -465,6 +467,13 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
         v.copy(b.at).project(camera);
         const wide = 0.3 / Math.tan(T.MathUtils.degToRad(camera.fov / 2)) / camera.aspect, // of its picture, on a screen 2 across
           past = Math.abs(v.x) + wide * NAME - 0.98;
+        // A name hanging down over the sun goes above its planet instead.
+        const { x, y } = sunAt.setScalar(0).project(camera),
+          lens = Math.tan(T.MathUtils.degToRad(camera.fov / 2)),
+          disc = 0.5 / (camera.position.length() * lens),
+          over = v.y > y && v.y - y < disc + 0.05 / lens && Math.abs(v.x - x) * camera.aspect < disc + (0.3 * NAME) / lens;
+        b.mark.position.y = b.at.y + b.size * (over ? 1.25 : b.id === 'saturn' ? -1.1 : -1.25);
+        b.mark.center.y = over ? 0 : 1;
         b.mark.center.x = 0.5 + (Math.sign(v.x) * clamp(past / wide, 0, NAME));
         b.mark.material.opacity = crowd * smooth(far, 0.8, 2.2) * (1 - fade);
       }

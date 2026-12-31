@@ -49,9 +49,21 @@ export function step(craft, body, input, planet, height, dt) {
   const count = Math.max(1, Math.ceil(dt / 0.004)),
     h = dt / count;
   body.hit = 0;
+  if (craft.wheels) body.ease = letGo(body, input, height);
   for (let i = 0; i < count; i++) advance(craft, body, input, planet, height, h);
   body.time += dt;
   return body;
+}
+
+const ROLL = 2.6; // how much faster the wheels may turn for each unit of slope they run down
+const FREEST = 1.7; // and the most that comes to
+const BITE = 1.5; // the brakes hold better than the wheels push: a game's, not a real rover's
+const PULL = 2; // how much of its weight the slope adds to the push of the wheels
+const REACH = 3; // metres over which that slope is taken, or every stone would count
+/** Downhill the wheels stop holding the rover back: how far their speed may go past the usual. */
+function letGo(body, input, height) {
+  const [x, , z] = turn(body.q, [0, 0, Math.sign(input.drive || 0)]), [u, v, w] = slope(height, body.at[0], body.at[2], REACH);
+  return Math.min(FREEST, 1 + ROLL * Math.max(0, (x * u + z * w) / v));
 }
 
 const REST = 0.7; // seconds without motion before a craft counts as settled
@@ -163,9 +175,9 @@ function advance(craft, body, input, planet, height, h) {
       dir = unit(add(dir, n, -dot(dir, n)));
       const side = cross(n, dir),
         along = dot(slide, dir);
-      const target = (input.drive || 0) * craft.wheels.speed * (input.fast ? 1.75 : input.drive < 0 ? 0.6 : 1);
+      const target = (input.drive || 0) * craft.wheels.speed * (input.fast ? 1.75 : input.drive < 0 ? 0.6 : 1) * body.ease;
       const want = input.brake || !input.drive ? -along * (input.brake ? 9 : 1.4) : (target - along) * 3;
-      const limit = push * craft.grip;
+      const limit = push * craft.grip * (input.brake ? BITE : 1);
       const f = clamp(want / craft.wheels.count, -craft.wheels.force * (input.fast ? 1.7 : 1), craft.wheels.force * (input.fast ? 1.7 : 1));
       const s = clamp(-dot(slide, side) * 2.6, -limit, limit);
       pull = add(scale(dir, clamp(f, -limit, limit)), side, s);
@@ -194,6 +206,12 @@ function advance(craft, body, input, planet, height, h) {
       const along = dot(body.v, turn(body.q, [0, 0, 1])), want = (along * Math.tan(body.steer)) / 1.25;
       torque[1] += (want - body.w[1]) * 5;
     }
+  }
+  if (craft.wheels && contacts && body.ease > 1 && !input.brake && !body.broken) {
+    // Over rough ground the wheels are in the air half the time, so the weight
+    // has to do more than it would on a smooth hill for a run down to be felt.
+    const ahead = turn(body.q, [0, 0, Math.sign(input.drive)]), most = craft.wheels.speed * (input.fast ? 1.75 : 1) * body.ease;
+    if (dot(body.v, ahead) < most) force = add(force, ahead, PULL * (body.ease - 1) * planet.gravity);
   }
   body.contacts = contacts;
   body.v = add(body.v, force, h);
@@ -232,6 +250,27 @@ function advance(craft, body, input, planet, height, h) {
   }
 }
 
+const SPRING = 0.45; // how much of the speed between two craft comes back
+/**
+ * Keeps two craft from standing in each other: moves them apart to `room`
+ * metres and exchanges speed. `weights` are their masses; one that is Infinity
+ * stays put. Returns how hard they met, in metres per second.
+ */
+export function collide(a, b, room, weights) {
+  const x = b.at[0] - a.at[0], z = b.at[2] - a.at[2], far = Math.hypot(x, z);
+  if (far >= room || Math.abs(a.at[1] - b.at[1]) > room) return 0;
+  const n = far > 0.01 ? [x / far, 0, z / far] : [1, 0, 0], [light, heavy] = weights.map((m) => 1 / m), sum = light + heavy;
+  if (!sum) return 0;
+  const into = Math.max(0, dot(add(a.v, b.v, -1), n)), push = (into * (1 + SPRING)) / sum;
+  for (const [body, share, way] of [[a, light, -1], [b, heavy, 1]]) {
+    if (!share) continue;
+    body.at = add(body.at, n, way * (room - far) * (share / sum));
+    body.v = add(body.v, n, way * push * share);
+    if (into > 0.3) (body.asleep = body.landed = false), (body.still = 0);
+  }
+  return into;
+}
+
 /** Stick input that brings a flyer down at `to`, never faster than it can stop. */
 export function guide(craft, body, to, planet, height) {
   const gap = body.at[1] - height(body.at[0], body.at[2]) - craft.stand;
@@ -263,7 +302,7 @@ export const crafts = {
     engine: { cruise: 20, climb: 10, lean: 0.5, power: 2.8, burn: 150, nimble: 0.7 },
   },
   rover: {
-    stand: 0.72, spring: 34, damp: 5, grip: 1.05, inertia: 1.35, settle: 1.3, drag: 0.02, soft: 6,
+    stand: 0.72, spring: 34, damp: 5, grip: 1.05, inertia: 1.35, settle: 1.8, drag: 0.012, soft: 6,
     wheels: { count: 6, lock: 0.6, speed: 11, force: 2 },
     points: [
       ...[1.1, 0.02, -1.18].flatMap((z) => [-1, 1].map((side) => ({ at: [side * 1.17, -0.8, z], wheel: z > 0.5 ? 1 : z < -0.5 ? -1 : 0.001 }))),
@@ -276,3 +315,14 @@ export const crafts = {
     engine: { cruise: 18, climb: 8, lean: 0.5, power: 2.6, nimble: 1 },
   },
 };
+
+/** Keeps a craft clear of what stands at the middle: eased aside on the way down, held off at its feet. */
+export function skirt(b, clear, dt) {
+  const far = Math.hypot(b.at[0], b.at[2]);
+  if (far >= clear) return;
+  const x = far ? b.at[0] / far : 1, z = far ? b.at[2] / far : 0, into = -(b.v[0] * x + b.v[2] * z);
+  const room = b.gap < 1.5 ? clear : Math.min(clear, far + dt * (2 + 50 / b.gap));
+  b.at[0] = x * room;
+  b.at[2] = z * room;
+  if (into > 0) (b.v[0] += x * into * 1.3), (b.v[2] += z * into * 1.3);
+}

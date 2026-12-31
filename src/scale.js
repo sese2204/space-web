@@ -4,6 +4,7 @@ import { caption, createHeavens, createSun, direction, flare, starColor, turnTo,
 import { dots, galaxy, iceShell, laniakea, localGroup, webPoints } from './deep-space.js';
 import { bright, figures } from './data/bright-stars.js';
 import { more } from './data/more-stars.js';
+import { headKeys, linkNames, ringPicture, starName } from './gaze.js';
 import { horizontal, localTime } from './horizon.js';
 import { longitude, orbitTrail } from './orbits.js';
 import { STARS_URL } from './config.js';
@@ -161,6 +162,8 @@ function milkyWay() {
 
 const WIDE = Math.tan(T.MathUtils.degToRad(26)); // half the height of the ordinary view
 const CLOSER = [0.7, 4]; // how far the live sky can be drawn out and in
+const FIND = 1.7; // how close the view comes to a star that was asked for
+
 
 /** The sky over one place: catalogue stars, figures, compass and ground. */
 function liveSky(catalogue, renderer) {
@@ -200,8 +203,14 @@ function liveSky(catalogue, renderer) {
     group.add(mark);
     return mark;
   };
-  const names = bright.map(([text, ...at]) => [label(text, 0.82, 0.92), at]);
-  const others = more.map(([text, ...at]) => [label(text, 0.72, 0.8, true), at]);
+  // Whatever way we look, the brightest star in sight says what it is.
+  const leaders = catalogue.filter((star) => star[2] < 4.6).sort((a, b) => a[2] - b[2]).map((star) => ({ star, at: new T.Vector3() }));
+  const called = new Map();
+  let shown = null;
+  const ring = new T.Sprite(new T.SpriteMaterial({ map: Object.assign(new T.CanvasTexture(ringPicture()), { colorSpace: T.SRGBColorSpace }), transparent: true, opacity: 0, depthTest: false, depthWrite: false, sizeAttenuation: false }));
+  group.add(ring);
+  const names = bright.map(([text, ...at]) => [label(text, 0.82, 0.92), at, text]);
+  const others = more.map(([text, ...at]) => [label(text, 0.72, 0.8, true), at, text]);
   const titles = figures.map(([text, ...parts]) => {
     const all = parts.flat(), mark = label(text, 0.82, 0.5);
     mark.center.set(0.5, 0.5);
@@ -247,8 +256,42 @@ function liveSky(catalogue, renderer) {
           gap = Math.max(((at.x + 1) / 2) * width - 46 - words[0], ((1 - at.y) / 2) * height - words[1]);
         mark.material.opacity = strength * (hidden ? near : 1) * smooth(gap, -6, 22);
       }
+      ring.scale.setScalar(0.046 / zoom);
+      const at = new T.Vector3();
+      const best = leaders.find(({ at: place }) => {
+        if (place.y < 0.06) return false;
+        at.copy(place).multiplyScalar(far).project(camera);
+        const x = ((at.x + 1) / 2) * width, y = ((1 - at.y) / 2) * height;
+        return at.z < 1 && x > 40 && x < width - 40 && y > 50 && y < height * 0.84 && (x > words[0] + 50 || y > words[1] + 24);
+      });
+      if (shown && shown !== best) called.get(shown).visible = false;
+      shown = best;
+      if (!best) return;
+      if (!called.has(best)) {
+        const mark = caption(starName(best.star));
+        called.set(best, mark);
+        group.add(mark);
+      }
+      const mark = called.get(best), text = starName(best.star);
+      // Named stars have a label of their own; it only needs to be lit.
+      const own = [...names, ...others].find(([, , title]) => title === text);
+      mark.visible = !own;
+      if (own) own[0].material.opacity = 0.95;
+      mark.position.copy(best.at).multiplyScalar(far);
+      mark.scale.set(0.246 / zoom, 0.03075 / zoom, 1);
     },
-    /** Places everything for this moment; returns the highest named star. */
+    /** Marks a star that was asked for; `strength` fades the ring. */
+    point(name, strength) {
+      const found = names.find(([, , title]) => title === name);
+      ring.material.opacity = found ? strength * 0.9 : 0;
+      if (found) ring.position.copy(found[0].position);
+    },
+    /** Where a named star stands: [heading, height] in radians. */
+    where(name) {
+      const { x, y, z } = names.find(([, , title]) => title === name)[0].position.clone().normalize();
+      return [Math.atan2(-x, -z), Math.asin(y)];
+    },
+    /** Places everything for this moment; returns the highest named star and the brightest. */
     turn(lat, lst) {
       const place = ([ra, dec]) => new T.Vector3(...horizontal(ra, dec, lat, lst));
       heavens.group.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(place([0, 0]), place([0, 90]), place([6, 0]).negate()));
@@ -274,7 +317,9 @@ function liveSky(catalogue, renderer) {
         mark.position.copy(place(star)).multiplyScalar(far);
         mark.visible = mark.position.y > 4;
       }
-      return bright[names.indexOf(top)][0];
+      for (const one of leaders) one.at.copy(place(one.star));
+      // The list of names runs from the brightest star down.
+      return [top, names.find(([mark]) => mark.visible)].filter(Boolean).map(([, , title]) => title);
     },
   };
 }
@@ -381,9 +426,12 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
   const spots = [...locations]; // a found position stays with this visit
   locations.forEach((_, i) => addPlace(i));
   let active = false;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const locate = tool('내 위치', (btn) => {
     btn.disabled = true;
     btn.textContent = '위치 확인 중…';
+    state.playing = false;
+    const asked = state.p;
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         if (signal.aborted) return;
@@ -392,7 +440,9 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
         btn.textContent = '내 위치';
         btn.onclick = () => choose(spots.length - 1);
         places.push(btn);
-        choose(spots.length - 1);
+        // Whoever has flown on meanwhile is not called back.
+        if (active || Math.abs(state.p - asked) < 0.02) choose(spots.length - 1);
+        else btn.setAttribute('aria-pressed', false);
       },
       () => {
         btn.disabled = false;
@@ -402,7 +452,8 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
     );
   });
   let live = null,
-    highest = '',
+    highest = [],
+    sought = null, // { name, t }: the star the view is turning to, or has found
     lastP = state.p,
     lastView = '',
     zoom = 1,
@@ -432,9 +483,37 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
     seek(state.p);
     state.yaw = heading = turned = 0;
     zoom = closer = 1;
+    sought = null;
+    held.clear();
     state.pitch = active ? 0.27 : 0;
     setLens();
   });
+  // The live sky has no track, so the arrows turn the head instead.
+  const held = headKeys(signal, () => active, (key) => {
+    if (key) pull(key === '-' ? 180 : -180);
+    else sought = null;
+  });
+  /** Turns to a star named in the text, the short way round. */
+  function seekStar(name) {
+    towards = [0, 0];
+    sought = { name, t: 0, from: [heading, state.pitch] };
+    closer = Math.max(closer, FIND);
+  }
+  function turnHead(dt) {
+    const across = held.has('ArrowLeft') - held.has('ArrowRight'), up = held.has('ArrowUp') - held.has('ArrowDown');
+    state.yaw += (across * dt * 0.9) / zoom;
+    state.pitch = clamp(state.pitch + (up * dt * 0.8) / zoom, 0, 1.48);
+    if (!sought) return live.point('', 0);
+    sought.t += dt;
+    const [aim, height] = live.where(sought.name), k = still ? 1 : smooth(sought.t, 0, 1.5), [h, v] = sought.from;
+    if (k < 1 || !sought.found) {
+      heading = h + Math.atan2(Math.sin(aim - h), Math.cos(aim - h)) * k;
+      turned = state.yaw;
+      state.pitch = clamp(v + (height - v) * k, 0, 1.48);
+      sought.found = k === 1;
+    }
+    live.point(sought.name, smooth(sought.t, 0.9, 1.5) * (1 - smooth(sought.t, 6, 7.5)));
+  }
   function returnHome() {
     state.yaw = state.pitch = 0;
     seek(0);
@@ -444,6 +523,7 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
   let pressed = [0, 0];
   canvas.addEventListener('pointerdown', (e) => {
     pressed = [e.clientX, e.clientY];
+    if (sought && !sought.found) sought = null; // a hand on the sky takes over
     towards = [0, 0]; // two fingers close in on the middle
   }, { signal });
   canvas.onclick = (e) => {
@@ -498,6 +578,7 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
       highest = live.turn(lat, localTime(date, lon));
     }
     camera.position.set(0, 0, 0);
+    turnHead(dt);
     const before = zoom;
     zoom *= (closer / zoom) ** (1 - Math.exp(-12 * dt));
     if (Math.abs(zoom - closer) < 0.001) zoom = closer;
@@ -517,9 +598,12 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
     info(
       'HYG · 현재 항성 위치 · 은하수 구름은 연출',
       name + '의 하늘',
-      '지금 가장 높이 뜬 밝은 별은 ' + highest + '입니다. 휠이나 두 손가락으로 당기면 더 어두운 별이 드러납니다. 낮에도 별을 표시합니다.',
+      (highest[0] === highest[1]
+        ? `지금 가장 높고 밝은 별은 ${highest[0]}입니다.`
+        : `가장 높이 뜬 밝은 별은 ${highest[0]}, 가장 밝은 별은 ${highest[1]}입니다.`) + ' 이름을 누르면 그쪽을 봅니다. 당기면 더 어두운 별이 드러나고, 낮에도 별을 표시합니다.',
       ['북', '북동', '동', '남동', '남', '남서', '서', '북서'][Math.round(bearing / 45) % 8] + ' ' + bearing + '°' + (zoom > 1.05 ? ' · ' + zoom.toFixed(1) + '배' : ''),
     );
+    linkNames(root.querySelector('.instrument p'), highest, seekStar);
   }
 
   function showEarth(x, fit, [name, lat, lon]) {
@@ -646,7 +730,7 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
     },
     zoom: pull,
     get animating() {
-      return active && zoom !== closer;
+      return active && (zoom !== closer || held.size > 0 || (!!sought && sought.t < 8));
     },
     get swipe() {
       return !active;
@@ -655,6 +739,12 @@ export function build({ scene, camera, canvas, info, state, tool, seek, root, si
       return active;
     },
     end: '처음부터',
+    /** Escape leaves the live sky before it leaves the trip. */
+    back() {
+      if (!active) return false;
+      skyButton.onclick();
+      return true;
+    },
     update(p, time, dt) {
       warm.next();
       clock += dt;

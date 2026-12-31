@@ -1,6 +1,7 @@
 import { journal } from './journal.js';
 import { createArchive } from './archive.js';
 import { observations } from './observations.js';
+import { placeName, highlights } from './lobby.js';
 
 function record(region, id, mission, title, description, credit, source) {
   return { region, id, mission, title, description, credit, kind: 'photo',
@@ -51,7 +52,7 @@ const weather = {
 };
 
 export function activitiesFor(id) {
-  if (!id) return [
+  if (!id || id === 'system') return [
     { type: 'birthday', title: '내가 태어난 날의 우주', note: '그날 떠난 빛을 타고 별까지', cover: 'birthday' },
     { type: 'hole', title: '블랙홀 접근', note: '중력 렌즈 · 시간 지연', cover: 'hole' },
     { type: 'voyager', title: '보이저 1호', note: '1977–2012 · 실제 기록', cover: 'voyager' },
@@ -102,6 +103,10 @@ export function activitiesFor(id) {
   return items;
 }
 
+/** Every trip there is, with the place it belongs to. */
+export const allTrips = () => ['system', ...Object.keys(observations)].flatMap((at) =>
+  activitiesFor(at).filter((a) => a.type).map(({ type }) => ({ at, type })));
+
 /** The type and starting point named by an address such as `weather/300`. */
 export function tripStart(trip) {
   const [type, at] = trip.split('/');
@@ -133,7 +138,7 @@ export function createExplorer(root, onView, onChange) {
   const dialog = root.querySelector('.explore');
   const workspace = dialog.querySelector('.workspace');
   const container = root.querySelector('.activities');
-  let controller, items, running;
+  let controller, items, running, place;
   const here = () => root.querySelector('.station').dataset.body;
   function refreshVisits() {
     items?.forEach((item,i)=>{
@@ -146,19 +151,42 @@ export function createExplorer(root, onView, onChange) {
   }
   const viewer = root.querySelector('.viewer');
   viewer.addEventListener('close',refreshVisits);
+  // The trip's own picture stands in until the trip can be seen. It covers the
+  // half-built controls too.
+  const wait = document.createElement('div');
+  wait.className = 'wait';
+  wait.hidden = true;
+  wait.innerHTML = '<img alt=""><p role="status"></p><i></i>';
+  dialog.append(wait);
+  let fading;
+  function showWait(item, at) {
+    clearTimeout(fading);
+    const art = highlights.find((h) => h.at === at && h.type === item.type)?.art;
+    wait.querySelector('img').src = './media/' + (art ? 'poster/' + art : 'thumb/' + item.cover) + '.webp';
+    wait.querySelector('p').textContent = item.title;
+    wait.classList.remove('gone');
+    wait.hidden = false;
+  }
+  function hideWait() {
+    wait.classList.add('gone');
+    fading = setTimeout(() => (wait.hidden = true), 500);
+  }
   // `trip` is the trip as the address names it.
-  async function launch(item, label, trip, start, seamless) {
+  async function launch(item, at, trip, start, seamless) {
     if (item.records) {
       archive.open(item.followUp ? [...item.records, item.followUp] : item.records);
       return;
     }
+    place = at;
     controller?.abort();
     controller = new AbortController();
     const { signal } = controller;
-    dialog.querySelector('#activity-title').textContent = label + '  /  ' + item.title;
+    dialog.querySelector('#activity-title').textContent = placeName(at) + '  /  ' + item.title;
     dialog.classList.toggle('seamless', !!seamless);
-    workspace.innerHTML = seamless ? '' : '<p class="exp-message" role="status">관측 자료를 준비하고 있습니다…</p>';
-    running = tripKey({ station: here(), trip });
+    workspace.innerHTML = '';
+    workspace.dataset.at = at; // not always the place on screen: see the lobby
+    if (!seamless) showWait(item, at);
+    running = tripKey({ station: at, trip });
     if (!dialog.open) dialog.showModal();
     // Space must not press the close button while the trip is loading.
     dialog.focus({ preventScroll: true });
@@ -172,26 +200,29 @@ export function createExplorer(root, onView, onChange) {
         if (!signal.aborted) await module.mount(workspace, signal, item, list => archive.open(list), start);
       }
       if (!signal.aborted) {
-        journal.mark('trip/'+here()+'/'+item.type);
+        hideWait();
+        journal.mark('trip/'+at+'/'+item.type);
         refreshVisits();
       }
     } catch (error) {
       if (signal.aborted) return;
       console.error(error);
       controller.abort();
+      wait.hidden = true;
       workspace.innerHTML = '<p class="exp-message">화면을 열 수 없습니다. 연결과 그래픽 지원을 확인해 주세요.</p>';
     }
   }
   workspace.addEventListener('webglcontextrestored', () => {
-    const item = items.find(a => tripKey({ station: here(), trip: a.type }) === running?.split('/').slice(0, 2).join('/'));
+    const item = running && tripAt(place, running.split('/')[1]);
     if (!repainted.includes(item?.type)) return;
     const progress = +workspace.querySelector('.flight-track input').value;
-    launch(item, root.querySelector('h1').textContent, running.split('/').slice(1).join('/'), progress);
+    launch(item, place, running.split('/').slice(1).join('/'), progress);
   }, true);
   dialog.querySelector('.leave').onclick = () => dialog.close();
   dialog.onclose = () => {
     if (dialog.open) return;
     controller?.abort();
+    wait.hidden = true;
     workspace.replaceChildren();
     onView();
     onChange({ trip: null });
@@ -209,7 +240,7 @@ export function createExplorer(root, onView, onChange) {
       button.querySelector('strong').textContent = item.title;
       button.querySelector('small').textContent = item.note;
       button.classList.toggle('live', !item.records);
-      button.onclick = () => begin(item, body.label);
+      button.onclick = () => begin(item, body.id || 'system');
       return button;
     }));
     refreshVisits();
@@ -218,9 +249,10 @@ export function createExplorer(root, onView, onChange) {
     const item = items.find(a => a.records?.some(r => r.poi === poi.id));
     if (item) archive.open(item.records, item.records.findIndex(r => r.poi === poi.id));
   }
-  function begin(item, label) {
-    launch(item, label, item.type);
-    if (!item.records) onChange({ trip: item.type });
+  const tripAt = (at, type) => activitiesFor(at).find((a) => a.type === type);
+  function begin(item, at) {
+    launch(item, at, item.type);
+    if (!item.records) onChange({ station: at, trip: item.type });
   }
   // `from` is how the camera last saw the globe, so the trip can pick it up
   // exactly as it was left.
@@ -228,7 +260,7 @@ export function createExplorer(root, onView, onChange) {
     const item = items.find(a => a.type === 'scale');
     if (item && !root.querySelector('dialog[open]')) {
       const trip = item.type+'/207';
-      launch({ ...item, from },'지구',trip,.207,true);
+      launch({ ...item, from },'earth',trip,.207,true);
       onChange({ trip });
     }
   }
@@ -241,7 +273,7 @@ export function createExplorer(root, onView, onChange) {
   function enter({ station, trip, photo }) {
     if (trip && !dialog.open) {
       const { type, start } = tripStart(trip);
-      launch(items.find(a => a.type === type), root.querySelector('h1').textContent, trip, start);
+      launch(tripAt(station, type), station, trip, start);
     }
     const found = photo && findPhoto(station, photo);
     // A trip lends out one photo at a time; an album can be paged through.
@@ -251,8 +283,9 @@ export function createExplorer(root, onView, onChange) {
   function back() {
     return dialog.open && !dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
   }
-  function beginType(type) {
-    begin(items.find(a => a.type === type), root.querySelector('h1').textContent);
+  /** Opens a trip of any place, whichever is on screen. */
+  function beginAt({ at, type, with: options }) {
+    begin({ ...tripAt(at, type), ...options }, at);
   }
-  return { setStation, showPoi, zoomOut, leave, enter, back, begin: beginType };
+  return { setStation, showPoi, zoomOut, leave, enter, back, begin: beginAt };
 }

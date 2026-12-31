@@ -1,8 +1,10 @@
 import { journal } from './journal.js';
-import { createExplorer } from './explore.js';
+import { createExplorer, allTrips } from './explore.js';
+import { createLobby } from './lobby.js';
+import { HOME } from './route.js';
 import { OVERVIEW, BODIES, navIndexOfBody } from './bodies.js';
 
-const stations = [OVERVIEW, ...BODIES];
+const stations = [OVERVIEW, ...BODIES], EARTH = navIndexOfBody('earth');
 
 export function createHud(root, start, { onGo, onRecenter, onRun, onToday, onView, onChange }) {
   const q = sel => root.querySelector(sel);
@@ -11,8 +13,20 @@ export function createHud(root, start, { onGo, onRecenter, onRun, onToday, onVie
   const facts = q('.facts');
   const focus = q('.focus-toggle');
   const dateBar = q('.date-bar');
-  const explorer = createExplorer(root, onView, onChange);
-  let current;
+  const explorer = createExplorer(root, onView, (change) => {
+    onChange(change);
+    if (!change.trip) lobby.refresh();
+  });
+  const lobby = createLobby(root, allTrips(), explorer.begin);
+  let current, home = false;
+
+  const homeButton = document.createElement('button');
+  homeButton.className = 'nav-item';
+  homeButton.dataset.body = HOME;
+  homeButton.innerHTML = '<i aria-hidden="true"></i><span>추천<span class="rest"> 체험</span></span>';
+  homeButton.setAttribute('aria-label', '추천 체험');
+  homeButton.onclick = q('.mission-row').onclick = goHome;
+  nav.append(homeButton);
 
   const buttons = stations.map((body, i) => {
     const b = document.createElement('button');
@@ -20,26 +34,25 @@ export function createHud(root, start, { onGo, onRecenter, onRun, onToday, onVie
     b.dataset.body = body.id || 'system';
     b.innerHTML = '<i aria-hidden="true"></i><span></span>';
     b.querySelector('span').textContent = body.label;
-    // Narrow screens keep this one in sight, so it goes by a shorter name.
-    if (!body.id) b.querySelector('span').innerHTML = '태양계<span class="rest"> 전체</span>';
     b.setAttribute('aria-label', body.label);
     b.title = body.id ? body.name : '태양계 전체 · 시간 여행 · 심우주 사진';
     // The menu is the way home when a globe has been turned out of sight.
-    b.onclick = () => (i === current ? recenter() : go(i));
+    b.onclick = () => (i === current && !home ? recenter() : go(i));
     nav.append(b);
     return b;
   });
 
   function keepVisible() {
-    const btn = buttons[current];
+    const btn = home ? homeButton : buttons[current];
     if (nav.scrollWidth > nav.clientWidth) {
       // Centre the choice, then lean over if its first moon would stay hidden.
-      const moon = buttons[current + 1]?.classList.contains('is-moon') && !buttons[current + 1].hidden && buttons[current + 1];
-      const pinned = buttons[0].offsetWidth + 8;
+      const moon = !home && buttons[current + 1]?.classList.contains('is-moon') && !buttons[current + 1].hidden && buttons[current + 1];
+      const pinned = homeButton.offsetWidth + 8;
       const middle = btn.offsetLeft + btn.offsetWidth / 2 - (nav.clientWidth + pinned) / 2;
       const reach = moon ? moon.offsetLeft + moon.offsetWidth + 26 - nav.clientWidth : 0;
-      nav.scrollLeft = current ? Math.min(btn.offsetLeft - pinned, Math.max(middle, reach)) : 0;
-    } else {
+      nav.scrollLeft = !home ? Math.min(btn.offsetLeft - pinned, Math.max(middle, reach)) : 0;
+    } else if (home) nav.scrollTop = 0;
+    else {
       const group = BODIES.filter(b => b.parentNav && b.parentNav === stations[current].id);
       const end = buttons[current + group.length];
       const bottom = end.offsetTop + end.offsetHeight;
@@ -115,11 +128,12 @@ export function createHud(root, start, { onGo, onRecenter, onRun, onToday, onVie
     station.scrollTop = 0;
     const parent = body.parentNav || body.id;
     buttons.forEach((button, idx) => {
-      button.setAttribute('aria-current', String(idx === i));
+      button.setAttribute('aria-current', String(idx === i && !home));
       button.classList.toggle('visited',journal.has('body/'+stations[idx].id));
       const owner = stations[idx].parentNav;
       button.hidden = !!owner && owner !== parent;
     });
+    homeButton.setAttribute('aria-current', String(home));
     keepVisible();
   }
 
@@ -129,7 +143,7 @@ export function createHud(root, start, { onGo, onRecenter, onRun, onToday, onVie
   const nameRun = () => { run.textContent = running ? '멈춤' : '흐르게'; };
   run.onclick = () => { running = !running; nameRun(); onRun(running); };
   q('.today').onclick = onToday;
-  q('.date').onclick = () => explorer.begin('time');
+  q('.date').onclick = () => explorer.begin({ at: 'system', type: 'time' });
   nameRun();
   function showDate(ms) {
     dateBar.hidden = ms === null;
@@ -148,13 +162,32 @@ export function createHud(root, start, { onGo, onRecenter, onRun, onToday, onVie
   }
   function travel(i) {
     rest();
+    const there = i === current;
+    home = false;
+    root.classList.remove('lobbying');
     setStation(i);
-    onGo(i);
+    if (!there) onGo(i);
+  }
+  /** The lobby floats over Earth, so stepping between the two moves no camera. */
+  function enterHome() {
+    if (home) return;
+    rest();
+    const there = current === EARTH;
+    home = true;
+    root.classList.add('lobbying');
+    setStation(EARTH);
+    lobby.refresh();
+    if (!there) onGo(EARTH);
+  }
+  function goHome() {
+    if (home) return recenter();
+    enterHome();
+    onChange({ station: HOME });
   }
   // A second tap on the same globe shouldn't move the camera away from
   // the spot someone has just rotated into view.
   function go(i) {
-    if (current === i) return rest();
+    if (current === i && !home) return rest();
     travel(i);
     onChange({ station: stations[i].id || 'system' });
   }
@@ -162,7 +195,8 @@ export function createHud(root, start, { onGo, onRecenter, onRun, onToday, onVie
   function show(view) {
     explorer.leave(view);
     const i = Math.max(0, navIndexOfBody(view.station));
-    if (i !== current) travel(i);
+    if ((view.from || view.station) === HOME) enterHome();
+    else if (i !== current || home) travel(i);
     explorer.enter(view);
   }
   facts.ontoggle = () => {
@@ -173,12 +207,15 @@ export function createHud(root, start, { onGo, onRecenter, onRun, onToday, onVie
     else station.scrollTop = 0;
   };
   // Leave the globe in place while the user expands the information sheet.
-  new ResizeObserver(() => {
+  const sheets = new ResizeObserver(() => {
     // A frame later: this resizes other observed boxes.
     requestAnimationFrame(() => {
-      if (station.clientHeight && !facts.open) root.style.setProperty('--sheet-height', station.clientHeight + 'px');
+      const sheet = home ? q('.lobby') : station;
+      if (sheet.clientHeight && !facts.open) root.style.setProperty('--sheet-height', sheet.clientHeight + 'px');
     });
-  }).observe(station);
+  });
+  sheets.observe(station);
+  sheets.observe(q('.lobby'));
   setStation(start);
   window.addEventListener('resize', keepVisible);
   return { station: () => current, showPoi: explorer.showPoi, zoomOut: explorer.zoomOut, back: explorer.back, showDate, go, show };

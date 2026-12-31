@@ -102,7 +102,7 @@ function drawSpectrum(canvas, seed, glow, done) {
 /** Analyses one boulder at a time. `burst` throws sparks and dust; `made` tells what a rock is made of. */
 export function createSurvey(scene, shape, rover, burst, made) {
   const beam = createBeam(scene), ray = new T.Raycaster(), from = new T.Vector3(), at = new T.Vector3(), out = new T.Vector3(), pose = new T.Matrix4();
-  const mast = crown(rover.model.root);
+  let mast = null;
   let job = null;
   const eye = () => {
     const { root } = rover.model;
@@ -140,6 +140,8 @@ export function createSurvey(scene, shape, rover, burst, made) {
   }
   return {
     aimed,
+    /** The rover has arrived: finds where its laser sits. */
+    fit: () => (mast = crown(rover.model.root)),
     get busy() { return !!job; },
     /** Starts on the offered boulder, or on the nearest one ahead. */
     start(offer) {

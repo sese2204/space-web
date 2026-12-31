@@ -1,30 +1,29 @@
 // Free exploration: fly a lander down anywhere, then drive, fly or walk on.
 import * as T from 'three';
 import { createLand } from './land.js';
-import { crafts, flare, guide, heading, place, step, turn, verdict } from './physics.js';
+import { collide, crafts, flare, guide, heading, place, skirt, step, turn, verdict } from './physics.js';
 import { loadCraft, loadRelics } from './craft.js';
+import { bulk, labels, sites, weigh } from './sites.js';
+import { spacecraft } from './spacecraft.js';
+import { createHangar } from './hangar.js';
+import { createChase } from './chase.js';
+import { createStroll } from './stroll.js';
+import { createRide } from './ride.js';
+import { createBlips } from './blips.js';
 import { createDust, createTracks, scour } from './dust.js';
 import { createControls, pads } from './controls.js';
 import { instruments } from './instruments.js';
 import { createSeeker, metres } from './seeker.js';
-import { advise, average, book, briefly, CEILING, clocked, closing, doneCount, findGoals, findShots, furnish, help, intro, jobs, deeds, landingScore, laserFacts, levelSpot, mineralOf, near2, nextStop, photoScore, REACH, sameRock, samples, spotOf, startTour, worded, worth } from './errands.js';
+import { advise, average, bonus, book, briefly, CEILING, clocked, closing, doneCount, findGoals, findShots, furnish, help, intro, jobs, deeds, landingScore, laserFacts, levelSpot, mineralOf, near2, nextStop, photoScore, REACH, sameRock, samples, spotOf, startTour, worded, worth } from './errands.js';
 import { besideOrbit, createErrandView, photograph, reliefMap } from './errand-view.js';
 import { BEAM, createSurvey } from './laser.js';
 
-const sites = {
-  mars: { name: '예제로 · 착륙지 동쪽', code: 'MRO · HiRISE 실측 지형', lander: 'viking', units: ['lander', 'rover', 'heli', 'walk'], exposure: 0.95,
-    // Two real pits in the HiRISE picture, measured on it.
-    sight: { x: -131, z: 165, across: 40, high: 26, name: '겹친 구덩이', fact: '지름 약 16 m와 23 m · 온전한 작은 쪽이 나중에 생겼습니다' } },
-  moon: { name: '고요의 바다', code: 'LRO · LROC 실측 지형', lander: 'eagle', units: ['lander', 'walk'], exposure: 0.95, goal: '아폴로 11호 착륙 지점' },
-  mercury: { name: '수성의 낮', code: '가상 지형', lander: 'viking', units: ['lander'], exposure: 0.85 },
-  venus: { name: '금성의 용암 평원', code: '가상 지형', lander: 'viking', units: ['lander'], exposure: 0.95, lasts: 300, from: 70 },
-};
-const labels = { lander: '착륙선', rover: '로버', heli: '헬리콥터', walk: '걷기' };
-const views = { eagle: [20, 1], viking: [8.5, 0.5], rover: [6.6, 0.5], heli: [3.4, 0.15] };
-const { clamp, damp } = T.MathUtils;
-const bulk = { eagle: 2.6, viking: 1.4, rover: 1.7, heli: 0.5, stage: 3.4 }; // metres a walker cannot enter
+const { clamp } = T.MathUtils;
 const CARD_WAIT = 3.4; // seconds the last result stays before the closing card
-const BOW = 0.34; // radians
+const HARD = 2.6; // metres per second from which a rover's wheels throw stones
+const THIRST = 8; // an eighth of the tank on one flight leaves nothing extra
+const FALLEN = 0.8; // radians
+const KNOCKED = 1.6; // seconds a helicopter that was hit leaves its rotors off
 const NEARING = 70; // metres from which a lander is told about the place it comes to
 const AIDED = 15; // metres: whoever lets the computer fly below this has had help landing
 const SPARED = 0.97; // how far the heat of Venus goes once there is nothing left to do there
@@ -70,16 +69,18 @@ export async function mount(host, signal, item, open) {
   }, { once: true });
 
   const kinds = spec.units.filter((u) => u !== 'walk');
-  const [ready, relics, ...models] = await Promise.all([
+  // Only the craft to begin with is waited for.
+  const first = kinds.includes(item.unit) ? item.unit : 'lander', firstType = first === 'lander' ? spec.lander : first, source = spacecraft(firstType, signal);
+  const [ready, relics, model] = await Promise.all([
     createLand(site, renderer, signal),
-    site === 'moon' ? loadRelics(signal) : null,
-    ...kinds.map((u) => loadCraft(u === 'lander' ? spec.lander : u, signal)),
+    site === 'moon' ? loadRelics(signal, source) : null,
+    loadCraft(firstType, signal, source),
   ]);
   signal.throwIfAborted();
   land = ready;
   const { scene, planet, shape } = land, { height } = shape;
   const dust = createDust(planet), tracks = createTracks();
-  scene.add(dust.points, tracks.mesh, ...models.map((m) => m.root));
+  scene.add(dust.points, tracks.mesh, model.root);
   q('small').textContent = '자유 탐험  /  ' + spec.code;
   q('h2').textContent = spec.name;
   q('.locator img').src = land.photo ? land.photo.image.src : reliefMap(land);
@@ -110,6 +111,11 @@ export async function mount(host, signal, item, open) {
   }
   const errands = createErrandView(scene, shape, stops, extras, spec.units.includes('walk') && samples[site]);
   signal.addEventListener('abort', errands.dispose, { once: true });
+  const state = { p: 0, yaw: 0, pitch: 0.24, zoom: 1, playing: false, thrust: 0, inside: () => active.id === 'walk' };
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, chase = createChase(camera, shape, state, calm), { focus } = chase, blips = createBlips(state, signal);
+  const ride = spec.units.includes('rover') ? createRide({ scene, shape, site, map: q('.locator'), width: land.width, blips, cheer }) : null;
+  const newRocks = () => ride?.deal().forEach((rock, i) => (stops[i].rock = rock));
+  newRocks();
   const starts = { lander: [-210, 165], rover: [0, 0], heli: [-4.5, -2.5], walk: [0, 0] }, tours = {};
   // The old landing site comes first for whoever flies down to it.
   const fresh = (id) => startTour(stops, id, ...starts[id], relics && id === 'lander' ? 0 : -1);
@@ -120,10 +126,11 @@ export async function mount(host, signal, item, open) {
     return Math.atan2((at?.x ?? 0) - x, (at?.z ?? 0) - z);
   };
 
-  kinds.forEach((id, i) => {
+  const hangar = createHangar({ land, camera, signal, units, arrived, failed });
+  for (const id of kinds) {
     const type = id === 'lander' ? spec.lander : id;
-    units[id] = { id, type, craft: crafts[type], model: models[i], body: null, last: [] };
-  });
+    units[id] = { id, type, craft: crafts[type], model: id === first ? model : hangar.ghost(), here: id === first, body: null, last: [] };
+  }
   if (spec.units.includes('walk')) units.walk = { id: 'walk', at: new T.Vector3(), v: new T.Vector3(), stride: 0, last: null };
   function launch() {
     const u = units.lander;
@@ -131,6 +138,7 @@ export async function mount(host, signal, item, open) {
     u.body = place(u.craft, height, x, z, way, spec.from || (site === 'moon' ? 120 : 140));
     u.body.v = [Math.sin(way) * 13.6, -2, Math.cos(way) * 13.6];
     u.judged = 0;
+    u.tank = 1;
     u.flown = true;
     u.aided = warned = false;
     warmth = 0;
@@ -150,7 +158,6 @@ export async function mount(host, signal, item, open) {
     u.dot = dot;
   }
 
-  const state = { p: 0, yaw: 0, pitch: 0.24, zoom: 1, playing: false, thrust: 0, inside: () => active.id === 'walk' };
   const controls = createControls(root, canvas, signal, state);
   const seeker = createSeeker(root, canvas, camera), spot = new T.Vector3();
   const flags = stops.map(() => document.createElement('i'));
@@ -163,6 +170,7 @@ export async function mount(host, signal, item, open) {
     const id = active.id, tour = tours[id];
     tour.aim = nextStop(stops, tour, x, z);
     const g = stops[tour.aim], at = g && spotOf(g, id), on = seeking && !tour.over;
+    ride?.show(seeking && id === 'rover', clock);
     flags.forEach((el, i) => {
       const spot = spotOf(stops[i], id);
       el.hidden = !on || (tour.done[i] !== null && !active.craft?.engine);
@@ -186,6 +194,7 @@ export async function mount(host, signal, item, open) {
     const word = !offer && close && !(id === 'heli' && active.body.landed) ? { rover: '암석 쪽으로', heli: '더 낮게' }[id] : deeds[id];
     if (word && act.firstChild.textContent !== word) act.firstChild.textContent = word;
     // A stone within reach shows by itself.
+    if (id === 'rover' && tour.over && seeking && card.hidden) return leadOn(x, z);
     if (!on || !g || (id === 'walk' && offer)) return seeker.hide();
     const lift = id === 'rover' ? at.r : id === 'walk' ? 0.35 : 1;
     seeker.point(spot.set(at.x, height(at.x, at.z) + lift, at.z), (id === 'rover' ? '분석할 암석 ' : id === 'walk' ? '표본 ' : named(g, id) + ' ') + metres(d));
@@ -193,11 +202,16 @@ export async function mount(host, signal, item, open) {
     // The name of the place waits until whatever is being said has been read.
     if (tour.met.has(tour.aim) || d > (id === 'lander' ? NEARING : REACH.heli) || !q('.toast').hidden) return;
     tour.met.add(tour.aim);
-    say(named(g, id) + ' · ' + (id === 'heli' ? g.shot : g).fact, 5);
+    if (id !== 'rover') say(named(g, id) + ' · ' + (id === 'heli' ? g.shot : g).fact, 5);
+  }
+  /** With every rock done there are still hills to jump from. */
+  function leadOn(x, z) {
+    const hill = ride.hill(x, z);
+    if (hill) seeker.point(spot.set(hill.x, height(hill.x, hill.z) + 1.4, hill.z), '점프 언덕 ' + metres(near2(hill.x, hill.z, x, z)));
   }
   const named = (stop, id) => (id === 'heli' ? stop.shot : stop).name;
   const mission = (id = active.id) => jobs[id] + ' ' + doneCount(tours[id]) + '/' + stops.length + (tops[id] === null ? '' : `<em>최고 ${briefly(id, tops[id])}</em>`);
-  const flashGlint = (strong) => glint.animate([{ opacity: strong }, { opacity: 0 }], { duration: 900, easing: 'ease-out' });
+  const flashGlint = (strong) => calm || glint.animate([{ opacity: strong }, { opacity: 0 }], { duration: 900, easing: 'ease-out' });
   /** Notes a result. A better one replaces it for as long as the tour lasts. */
   function achieve(i, points, note) {
     const tour = tours[active.id];
@@ -212,18 +226,34 @@ export async function mount(host, signal, item, open) {
     const id = tour.unit, value = worth(tour), before = book.best(site, id), record = book.enter(site, id, value), said = closing(tour, value, before, record, extras.length);
     tour.over = true;
     tops[id] = book.best(site, id);
+    if (id === 'rover') said[2] += '\n' + ride.summary();
+    redo.textContent = id === 'rover' ? '새 암석 찾기' : '다시 하기';
+    stay.textContent = walkNext(id) ? '내려서 걷기' : id === 'rover' ? '계속 달리기' : '계속 다니기';
     ['h3', 'strong', 'p'].forEach((tag, i) => (card.querySelector(tag).textContent = said[i]));
     card.querySelector('.album').replaceChildren(...(id === 'heli' ? album.filter(Boolean) : []));
     ending = CARD_WAIT;
     refresh();
   }
+  /** Has the pilot landed where nobody has walked yet? */
+  const walkNext = (id) => id === 'lander' && site === 'moon' && !tours.walk.begun;
+  /** A word in the middle of the view, for a moment. */
+  function cheer(text, strong) {
+    pop.textContent = text;
+    pop.classList.toggle('small', !strong);
+    if (strong) flashGlint(0.7);
+    pop.animate([{ opacity: 0, scale: calm ? 1 : 0.7 }, { opacity: 1, scale: 1, offset: 0.14 }, { opacity: 1, scale: 1, offset: 0.7 }, { opacity: 0, scale: 1 }], { duration: strong ? 1900 : 900 });
+  }
+  const pop = Object.assign(document.createElement('div'), { className: 'tally' });
+  pop.setAttribute('aria-hidden', 'true');
   const glint = Object.assign(document.createElement('div'), { className: 'glint' });
-  root.append(glint);
+  root.append(glint, pop);
+  const object = (word) => word + ((word.match(/[가-힣](?=[^가-힣]*$)/)[0].charCodeAt() - 0xac00) % 28 ? '을' : '를');
   /** How to try again, in the words of the device at hand. */
-  const retry = () => (coarse.matches ? '「' + again.textContent + '」' + ((again.textContent.at(-1).charCodeAt() - 0xac00) % 28 ? '을' : '를') + ' 눌러' : 'R을 눌러');
+  const retry = () => (coarse.matches ? object('「' + again.textContent + '」') + ' 눌러' : 'R을 눌러');
   let active = units.lander, manual = false, auto = null, noted = 0, airborne = 0;
   let ending = 0, shown = 0, album = []; // seconds until the card, and left for the small picture
   const survey = units.rover && createSurvey(scene, shape, units.rover, burst, (rock) => mineralOf(rock, stops));
+  if (first === 'rover') survey.fit();
 
   function say(text, seconds = 3.2) {
     const el = q('.toast');
@@ -244,6 +274,7 @@ export async function mount(host, signal, item, open) {
   const tabs = spec.units.map((id, i) => {
     const el = button('.garage', labels[id], () => choose(id));
     controls.press('Digit' + (i + 1), () => choose(id));
+    if (units[id].here === false) el.setAttribute('aria-busy', 'true');
     return el;
   });
   if (tabs.length < 2) q('.garage').hidden = true;
@@ -277,6 +308,7 @@ export async function mount(host, signal, item, open) {
     ending = 0;
     // A finished tour starts over from its beginning; a crash on the way keeps what was reached.
     if (over) {
+      if (id === 'rover') newRocks();
       tours[id] = fresh(id);
       if (id === 'walk') errands.reset();
       if (id === 'heli') album = [];
@@ -288,13 +320,13 @@ export async function mount(host, signal, item, open) {
       active.body = place(active.craft, rolls ? shape.track : height, x, z, over ? towards(id, x, z) : heading(active.body.q), rolls ? 0.3 : 0);
     }
     active.last = [];
-    swing = null;
+    chase.reset();
     if (id === 'lander' || over) face();
     refresh();
-    say(over ? '출발점에서 다시 시작합니다.' : { lander: '다시 하강합니다.', walk: '착륙선 옆으로 돌아왔습니다.' }[id] || '바로 세웠습니다.', 1.8);
+    say(over ? (id === 'rover' ? '새 암석 ' + stops.length + '개가 기다립니다.' : '출발점에서 다시 시작합니다.') : { lander: '다시 하강합니다.', walk: '착륙선 옆으로 돌아왔습니다.' }[id] || '바로 세웠습니다.', 1.8);
   }
   redo.onclick = () => (restart(), canvas.focus({ preventScroll: true }));
-  stay.onclick = () => ((card.hidden = true), canvas.focus({ preventScroll: true }));
+  stay.onclick = () => ((card.hidden = true), walkNext(active.id) ? choose('walk') : active.id === 'rover' && ride.light(), canvas.focus({ preventScroll: true }));
   // Escape puts the card away before it leaves the trip. A browser may refuse to
   // hold off a second cancel, so the key is caught too.
   let away = -Infinity;
@@ -324,7 +356,14 @@ export async function mount(host, signal, item, open) {
     w.down = true;
   }
   function choose(id) {
+    // Only the last wish counts, also when it is to stay.
+    for (const u of Object.values(units)) u.wanted = u.id === id && u.here === false;
     if (active.id === id) return;
+    if (units[id].here === false) {
+      tabs[spec.units.indexOf(id)].setAttribute('aria-busy', 'true');
+      hangar.bring(units[id]);
+      return say(object(labels[id]) + ' 불러오고 있습니다. 준비되면 바로 옮겨 탑니다.', 4);
+    }
     const from = active.id === 'walk' ? active.at.toArray() : active.body.at;
     if (id === 'walk') {
       // Someone who steps out heads for whatever is nearest from there.
@@ -332,6 +371,9 @@ export async function mount(host, signal, item, open) {
       enterWalk(from);
     }
     active = units[id];
+    if (active.knocked && active.body.tilt > FALLEN && !active.body.broken) active.body = place(active.craft, height, active.body.at[0], active.body.at[2], heading(active.body.q));
+    active.knocked = 0;
+    chase.leave(id === 'walk' ? active.at.toArray() : active.body.at);
     auto = null;
     survey?.stop();
     card.hidden = find.hidden = true;
@@ -340,14 +382,23 @@ export async function mount(host, signal, item, open) {
     face();
     q('.toast').hidden = true;
     if (!tours[id].begun && seeking) say(welcome(id), 5);
-    jolt = 0;
     state.pitch = id === 'walk' ? -0.02 : 0.24;
     state.zoom = 1;
-    swing = null;
     refresh();
   }
+  /** A craft that was still on its way can be used now. */
+  function arrived(unit) {
+    if (unit.id === 'rover') survey.fit();
+    tabs[spec.units.indexOf(unit.id)].removeAttribute('aria-busy');
+    if (unit.wanted) choose(unit.id);
+  }
+  function failed(unit) {
+    tabs[spec.units.indexOf(unit.id)].removeAttribute('aria-busy');
+    if (unit.wanted) say(object(labels[unit.id]) + ' 불러오지 못했습니다. 다시 누르면 한 번 더 받습니다.', 5);
+    unit.wanted = false;
+  }
   /** Whoever has a record already knows the rest. */
-  const welcome = (id) => (tops[id] === null ? intro[id](stops.length) : intro[id](stops.length).split('.')[0] + '.\n최고 기록 ' + worded(id, tops[id]));
+  const welcome = (id) => (tops[id] === null ? intro[id](stops.length) + (spec.rule ? '\n' + spec.rule : '') : intro[id](stops.length).split('.')[0] + '.\n최고 기록 ' + worded(id, tops[id]));
   function refresh() {
     tabs.forEach((el, i) => el.setAttribute('aria-pressed', String(spec.units[i] === active.id)));
     const flies = !!active.craft?.engine;
@@ -357,7 +408,7 @@ export async function mount(host, signal, item, open) {
     q('[data-hold=up]').textContent = { rover: '정지', walk: '점프' }[active.id] || '▲';
     q('[data-hold=down]').hidden = !flies;
     q('.walk-help').textContent = help[active.id] + (active.id === 'walk' ? '' : ' · 클릭하면 마우스로 시선 · 휠 거리');
-    again.textContent = tours[active.id].over ? '다시 하기' : active.id === 'lander' ? '다시 하강' : active.id === 'walk' ? '착륙선으로' : '바로 세우기';
+    again.textContent = tours[active.id].over ? (active.id === 'rover' ? '새 암석 찾기' : '다시 하기') : active.id === 'lander' ? '다시 하강' : active.id === 'walk' ? '착륙선으로' : '바로 세우기';
     if (units.walk) root.classList.toggle('visor', active.id === 'walk');
   }
 
@@ -370,6 +421,14 @@ export async function mount(host, signal, item, open) {
       dust.throw(at[0], at[1], at[2], Math.cos(a) * v, up * speed * (spark ? 1.4 : 0.55), Math.sin(a) * v, spark
         ? { life: 0.5 + Math.random() * 1.4, size: 0.035 + Math.random() * 0.05, alpha: 1, spark: true }
         : { life: 1.5 + Math.random() * 2.5, size: 0.4 + Math.random() * 0.8, grow: 2.6, alpha: 0.42 });
+    }
+  }
+
+  /** Splinters thrown up by a hard blow, on the way the craft was going. */
+  function chips(at, speed, [vx, , vz]) {
+    for (let i = 0; i < Math.min(26, speed * 5); i++) {
+      const a = Math.random() * 6.283, v = speed * (0.2 + Math.random() * 0.5);
+      dust.throw(at[0] + Math.cos(a) * 1.1, at[1], at[2] + Math.sin(a) * 1.1, vx * 0.45 + Math.cos(a) * v, 1 + Math.random() * speed * 0.6, vz * 0.45 + Math.sin(a) * v, { life: 0.8 + Math.random() * 1.2, size: 0.04 + Math.random() * 0.09, alpha: 1, chip: true });
     }
   }
 
@@ -403,7 +462,7 @@ export async function mount(host, signal, item, open) {
     photograph(renderer, scene, errands.guides, b.at, heading(b.q), slate);
     const map = q('.locator img');
     if (shot?.across && map.naturalWidth) besideOrbit(slate, map, land.width, shot, heading(b.q));
-    find.animate([{ filter: 'brightness(4)' }, { filter: 'none' }], { duration: 420, easing: 'ease-out' });
+    if (!calm) find.animate([{ filter: 'brightness(4)' }, { filter: 'none' }], { duration: 420, easing: 'ease-out' });
     if (stop < 0) return present('자유 사진 · 높이 ' + gap.toFixed(0) + ' m');
     present(shot.across ? '왼쪽은 방금 찍은 사진, 오른쪽은 궤도에서 본 같은 곳 · 대비를 높임' : points + '점 · ' + shot.name, shot.across ? 9 : 6);
     const old = tours.heli.done[stop];
@@ -440,6 +499,12 @@ export async function mount(host, signal, item, open) {
     if (i >= 0) achieve(i, 1);
   }
 
+  /** What this place alone rewards: a cool cabin on Venus, a full tank on Mercury. */
+  function favour(u) {
+    if (spec.lasts) return bonus(warmth / spec.lasts);
+    return spec.thrift ? bonus((u.tank - u.body.fuel) * THIRST) : 0;
+  }
+
   /** Scores a landing on or near a pad. Returns the words for it, or null. */
   function rate(u, speed) {
     const { at } = u.body, tour = tours.lander;
@@ -451,9 +516,10 @@ export async function mount(host, signal, item, open) {
     if (!best || !seeking || tour.over || best.off > REACH.lander * 3) return null;
     const { g, i, off } = best;
     if (off > REACH.lander) return '표적에서 ' + Math.round(off) + ' m · ' + REACH.lander + ' m 안에 내리면 점수를 얻습니다';
-    const score = landingScore(off, speed, u.craft.soft * 1.8, u.aided), old = tour.done[i];
+    const plain = landingScore(off, speed, u.craft.soft * 1.8, u.aided), extra = u.aided ? 0 : favour(u), old = tour.done[i];
+    const score = { ...plain, points: Math.min(100, plain.points + extra) };
     achieve(i, score.points, score);
-    return score.points + '점 · 정확도 ' + score.near + '/60 · 부드러움 ' + score.soft + '/40\n표적에서 ' + off.toFixed(1) + ' m · ' + speed.toFixed(1) + ' m/s'
+    return score.points + '점 · 정확도 ' + score.near + '/60 · 부드러움 ' + score.soft + '/40' + (extra ? (spec.lasts ? ' · 서늘함 +' : ' · 연료 절약 +') + extra : '') + '\n표적에서 ' + off.toFixed(1) + ' m · ' + speed.toFixed(1) + ' m/s'
       + (u.aided ? ' · 자동 착륙은 절반' : old === null ? '' : score.points > old ? ' · 전보다 ' + (score.points - old) + '점 올랐습니다' : ' · 이 표적 최고 ' + old + '점');
   }
 
@@ -461,8 +527,8 @@ export async function mount(host, signal, item, open) {
     const b = u.body, speed = b.hit;
     if (speed > 0.8) burst([b.at[0], height(b.at[0], b.at[2]) + 0.1, b.at[2]], Math.min(60, 8 + speed * 9) * (u.id === 'heli' ? 0.3 : 1), 1 + speed * 0.7);
     const how = verdict(u.craft, speed);
-    if (u === active) jolt = Math.min(1, speed * 0.09);
-    if (u.id === 'rover') return;
+    if (u === active) chase.jolt(Math.min(1, speed * 0.09)), speed > HARD && blips.thud(Math.min(1, speed / 9));
+    if (u.id === 'rover') return void (speed > HARD && chips([b.at[0], height(b.at[0], b.at[2]) + 0.1, b.at[2]], speed, b.v));
     if (how === 'crash' && !b.broken) {
       b.broken = true;
       b.smoke = 14;
@@ -484,6 +550,7 @@ export async function mount(host, signal, item, open) {
     if (speed > 0.5) burst([u.body.at[0], u.body.at[1] - u.craft.stand + 0.1, u.body.at[2]], u.id === 'heli' ? 5 : 26, 1.6);
     const rated = u.id === 'lander' && rate(u, speed);
     say(rated || text + ' · ' + speed.toFixed(1) + ' m/s' + (spec.goal && u.id === 'lander' ? ' · ' + spec.goal + '에서 ' + (d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km') : ''), rated ? 6 : 5);
+    if (walkNext(u.id)) invite = 6.5;
   }
 
   function fly(u, input, dt) {
@@ -494,14 +561,15 @@ export async function mount(host, signal, item, open) {
     if (b.gap > 1.5 && u.id !== 'rover') u.flown = true;
     if (b.landed && !before && u.flown) settled(u), (u.judged = 0), (u.flown = u.aided = false);
     if (!b.contacts) u.judged = 0;
+    if (b.landed) u.tank = b.fuel;
     if (b.landed && !b.broken) b.fuel = Math.min(1, b.fuel + dt * 0.06);
     for (const k of [0, 2])
       if (Math.abs(b.at[k]) > land.limit) {
         b.at[k] = clamp(b.at[k], -land.limit, land.limit);
-        b.v[k] *= -0.3;
-        if (u === active) say('실측 지형이 끝나는 곳입니다.');
+        b.v[k] *= u.id === 'rover' ? 0 : -0.3;
+        if (u === active) turnBack(b.at[0], b.at[2], u.id === 'rover' ? heading(b.q) : state.yaw + Math.PI, u.id === 'rover' && b, dt);
       }
-    if (relics && b.gap < 16) knock(b, dt);
+    if (relics && b.gap < 16) skirt(b, STAGE_ROOM, dt);
     if (b.smoke > 0) {
       b.smoke -= dt;
       if (Math.random() < dt * 14) dust.throw(b.at[0] + Math.random() - 0.5, b.at[1] + 0.3, b.at[2] + Math.random() - 0.5, Math.random() * 0.6, planet.drag ? 0.9 : 0.4 + Math.random(), Math.random() * 0.6 - 0.3,
@@ -512,15 +580,28 @@ export async function mount(host, signal, item, open) {
     scour(dust, height, planet, b, u.craft, u.id === 'heli', dt);
   }
 
-  /** Keeps a craft clear of the old descent stage: eased aside on the way down, held off at its feet. */
-  function knock(b, dt) {
-    const far = near2(b.at[0], b.at[2], 0, 0);
-    if (far >= STAGE_ROOM) return;
-    const x = far ? b.at[0] / far : 1, z = far ? b.at[2] / far : 0, into = -(b.v[0] * x + b.v[2] * z);
-    const room = b.gap < 1.5 ? STAGE_ROOM : Math.min(STAGE_ROOM, far + dt * (2 + 50 / b.gap));
-    b.at[0] = x * room;
-    b.at[2] = z * room;
-    if (into > 0) (b.v[0] += x * into * 1.3), (b.v[2] += z * into * 1.3);
+  /** At the edge: says which way leads back, and helps the nose of a rover round. */
+  function turnBack(x, z, facing, rover, dt) {
+    const way = Math.atan2(-x, -z) - facing, off = Math.atan2(Math.sin(way), Math.cos(way));
+    say('실측 지형이 끝나는 곳입니다 · ' + (Math.abs(off) > 2.4 ? '뒤로 돌아가세요' : Math.abs(off) < 0.5 ? '앞쪽으로 가세요' : (off > 0 ? '왼쪽' : '오른쪽') + '으로 도세요'), 1.6);
+    if (rover?.contacts && Math.abs(off) > 0.5) rover.w[1] += (Math.sign(off) * 1.1 - rover.w[1]) * Math.min(1, dt * 6);
+  }
+
+  /** No two craft share a place. Whatever stands firmly on its legs is not moved. */
+  function meet() {
+    const list = kinds.map((id) => units[id]);
+    list.forEach((a, i) => list.slice(i + 1).forEach((o) => {
+      const firm = (u) => (u.type === 'eagle' || u.type === 'viking') && u.body.contacts;
+      const hard = collide(a.body, o.body, bulk[a.type] + bulk[o.type], [a, o].map((u) => (firm(u) ? Infinity : weigh[u.type])));
+      if (hard < 0.8) return;
+      for (const u of [a, o]) if (u.type === 'heli' && u !== active) u.knocked = KNOCKED;
+      if (a !== active && o !== active) return;
+      const spot = [(a.body.at[0] + o.body.at[0]) / 2, Math.min(a.body.at[1], o.body.at[1]) + 0.2, (a.body.at[2] + o.body.at[2]) / 2];
+      burst(spot, Math.min(24, hard * 4), hard * 0.4, true);
+      burst(spot, 8, 1.2);
+      chase.jolt(Math.min(1, hard * 0.12));
+      blips.thud(Math.min(1, hard / 10), true);
+    }));
   }
   /** Is there higher ground just ahead on the present course? */
   function blocked({ at, v, landed }, stand) {
@@ -529,15 +610,16 @@ export async function mount(host, signal, item, open) {
   }
 
   function drive(u, input, dt) {
-    const b = u.body, before = b.contacts;
+    const b = u.body;
     fly(u, input, dt);
     const speed = Math.hypot(b.v[0], b.v[2]);
+    const ended = b.contacts ? airborne : 0;
     if (!b.contacts) airborne += dt;
     else {
-      if (airborne > 0.5) burst([b.at[0], height(b.at[0], b.at[2]) + 0.1, b.at[2]], 14 + airborne * 14, 1.8);
-      if (!before && airborne > 0.9 && u === active) say('공중에 떠 있던 시간 ' + airborne.toFixed(1) + '초', 2.4);
+      if (airborne > 0.5) burst([b.at[0], height(b.at[0], b.at[2]) + 0.1, b.at[2]], Math.min(38, 14 + airborne * 14), 1.8);
       airborne = 0;
     }
+    if (u === active) ride.update(b, dt, ended, seeking);
     u.craft.points.forEach((p, i) => {
       if (!p.wheel) return;
       const at = turn(b.q, [p.at[0], p.at[1], p.at[2]]), spot = [b.at[0] + at[0], b.at[2] + at[2]], last = u.last[i];
@@ -554,50 +636,9 @@ export async function mount(host, signal, item, open) {
     });
   }
 
-  function stroll(w, input, dt) {
-    const run = input.fast, pace = run ? 7 : 3.4;
-    const f = [-Math.sin(state.yaw), -Math.cos(state.yaw)], gx = (f[0] * input.y - f[1] * input.x) * pace, gz = (f[1] * input.y + f[0] * input.x) * pace;
-    const hold = w.down ? 8 : 0.9; // hardly any steering while off the ground
-    w.v.x = damp(w.v.x, gx, hold, dt);
-    w.v.z = damp(w.v.z, gz, hold, dt);
-    if (w.down && input.up > 0) {
-      w.v.y = 2.7;
-      w.down = false;
-      burst(w.at.toArray(), 5, 0.6);
-    }
-    w.at.x = clamp(w.at.x + w.v.x * dt, -land.limit, land.limit);
-    w.at.z = clamp(w.at.z + w.v.z * dt, -land.limit, land.limit);
-    // Nobody walks through a spacecraft.
-    for (const o of [...Object.values(units).filter((u) => u.body && w.at.y > u.body.at[1] - 3 && u.body.gap < 2).map((u) => [u.body.at[0], u.body.at[2], bulk[u.type]]), ...(relics ? [[0, 0, bulk.stage]] : [])]) {
-      const dx = w.at.x - o[0], dz = w.at.z - o[1], d = Math.hypot(dx, dz) || 0.01;
-      if (d < o[2]) (w.at.x = o[0] + (dx / d) * o[2]), (w.at.z = o[1] + (dz / d) * o[2]);
-    }
-    if (Math.abs(w.at.x) === land.limit || Math.abs(w.at.z) === land.limit) {
-      if (Math.abs(w.at.x) === land.limit) w.v.x = 0;
-      if (Math.abs(w.at.z) === land.limit) w.v.z = 0;
-      say('실측 지형이 끝나는 곳입니다.');
-    }
-    const y = height(w.at.x, w.at.z);
-    if (w.down) w.at.y = damp(w.at.y, y, 18, dt);
-    else {
-      w.v.y -= planet.gravity * dt;
-      w.at.y += w.v.y * dt;
-      if (w.at.y <= y) {
-        w.at.y = y;
-        w.down = true;
-        burst(w.at.toArray(), 9, 0.9);
-      }
-    }
-    const speed = Math.hypot(w.v.x, w.v.z);
-    if (w.down) w.stride += speed * dt;
-    if (w.down && speed > 0.3 && Math.floor(w.stride / 0.72) !== w.last) {
-      w.last = Math.floor(w.stride / 0.72);
-      const side = w.last % 2 ? 0.14 : -0.14, ux = w.v.x / speed, uz = w.v.z / speed, x = w.at.x - uz * side, z = w.at.z + ux * side;
-      tracks.press([x - ux * 0.16, z - uz * 0.16], [x + ux * 0.16, z + uz * 0.16], 0.065, shape.bare, 0);
-      dust.throw(x, y + 0.04, z, w.v.x * 0.3, 0.3, w.v.z * 0.3, { life: 0.9, size: 0.12, grow: 0.5, alpha: 0.22 });
-    }
-  }
-
+  /** What stands in a walker's way: `[x, z, metres]`. */
+  const obstacles = (y) => [...kinds.map((id) => units[id]).filter((u) => y > u.body.at[1] - 3 && u.body.gap < 2).map((u) => [u.body.at[0], u.body.at[2], bulk[u.type]]), ...(relics ? [[0, 0, bulk.stage]] : [])];
+  const stroll = createStroll({ shape, planet, limit: land.limit, state, tracks, dust, burst, obstacles, turnBack });
   let gaugesNow = '';
   function gauges(list) {
     const key = list.map((g) => g[0]).join();
@@ -606,59 +647,18 @@ export async function mount(host, signal, item, open) {
       q('.gauges').innerHTML = list.map((g) => `<div><dt>${g[0]}</dt><dd></dd>${g[2] === undefined ? '' : '<b><i></i></b>'}</div>`).join('');
     }
     [...q('.gauges').children].forEach((el, i) => {
-      const [, text, level, alarm] = list[i];
+      const [, text, level, alarm, fresh] = list[i];
       const dd = el.querySelector('dd');
       if (dd.textContent !== text) dd.textContent = text;
       el.classList.toggle('alarm', !!alarm);
+      el.classList.toggle('fresh', !!fresh);
       if (level !== undefined) el.querySelector('b i').style.width = clamp(level, 0, 1) * 100 + '%';
     });
   }
 
   const advice = (gap) => (here < 0 ? '' : advise(active.id, stops[here], tours[active.id].done[here], gap, coarse.matches ? '▼' : 'C'));
-  let bow = 0; // how far the walker looks down at a stone within reach
-  const look = new T.Vector3(), eye = new T.Vector3(), focus = new T.Vector3();
-  let swing = null, snap = false, clock = 0, jolt = 0, previous = performance.now(), wide = 0, tall = 0;
-  function aim(dt) {
-    if (active.id === 'walk') {
-      const w = active;
-      eye.copy(w.at).setY(w.at.y + 1.72 + (w.down ? 0.045 * Math.sin((w.stride / 0.72) * Math.PI) : 0));
-      camera.position.copy(eye);
-      bow = damp(bow, offer ? clamp(BOW - state.pitch, 0, BOW) : 0, 3, dt);
-      camera.rotation.set(-state.pitch - bow, state.yaw, 0.006 * Math.sin((w.stride / 1.44) * Math.PI), 'YXZ');
-      focus.copy(w.at);
-      return;
-    }
-    const b = active.body, [far, lift] = views[active.type];
-    let yaw = state.yaw;
-    if (active.id === 'rover') {
-      const goal = heading(b.q) + Math.PI;
-      swing ??= goal;
-      swing += Math.atan2(Math.sin(goal - swing), Math.cos(goal - swing)) * (1 - Math.exp(-4.5 * dt));
-      // Left alone for a moment while driving, the view returns behind the rover.
-      if (performance.now() - (state.looked || 0) > 1600 && Math.hypot(b.v[0], b.v[2]) > 2) {
-        state.yaw = Math.atan2(Math.sin(state.yaw), Math.cos(state.yaw)) * Math.exp(-1.8 * dt);
-        state.pitch = damp(state.pitch, 0.24, 1.2, dt);
-      }
-      yaw = swing + state.yaw;
-    }
-    const pitch = clamp(state.pitch, -0.5, 1.45), d = far * state.zoom * Math.max(1, 0.8 / camera.aspect), fast = Math.hypot(...b.v);
-    focus.set(...b.at);
-    look.copy(focus).setY(focus.y + lift);
-    eye.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(d).add(look);
-    eye.y = Math.max(eye.y, shape.bare(eye.x, eye.z) + 0.35);
-    camera.position.copy(eye);
-    camera.lookAt(look);
-    const near = b.at[1] - height(b.at[0], b.at[2]);
-    const shake = active.type === 'eagle' || active.type === 'viking' ? b.thrust * 0.0016 * clamp(1.6 - near / 40, 0.3, 1.6) : fast * 0.00012;
-    // Hitting the ground is felt: the view dips and rings for a moment.
-    jolt *= Math.exp(-5 * dt);
-    camera.position.y -= jolt * 0.35 * Math.cos(clock * 21) * (d / 8);
-    camera.rotation.z += jolt * 0.018 * Math.sin(clock * 27);
-    camera.rotation.x += Math.sin(clock * 71) * shake;
-    camera.rotation.y += Math.sin(clock * 83 + 1) * shake;
-    camera.fov = damp(camera.fov, 56 + Math.min(16, fast * 0.5), 3, dt);
-  }
-
+  let invite = 0; // seconds until a pilot who has landed is asked out
+  let snap = false, clock = 0, previous = performance.now(), wide = 0, tall = 0;
   function resize() {
     const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
     if (w === wide && h === tall) return;
@@ -706,13 +706,17 @@ export async function mount(host, signal, item, open) {
         continue;
       }
       let input = idle;
+      // Knocked over by a rover, it lies still until someone wants it.
+      const down = !mine && u.knocked > 0;
+      if (down) input = { ...idle, up: -1 };
+      if (down && b.tilt < FALLEN) u.knocked -= dt;
       if (mine) {
         const f = [-Math.sin(state.yaw), -Math.cos(state.yaw)];
         input = { x: f[0] * raw.y - f[1] * raw.x, z: f[1] * raw.y + f[0] * raw.x, up: raw.up, turn: raw.turn, fast: raw.fast, manual: manual && u.id === 'lander' };
         if (raw.x || raw.y || raw.up) auto = null;
       }
       // Left alone, or on request, a flyer settles by itself.
-      if ((mine && auto) || (!mine && !b.landed)) {
+      if (!down && ((mine && auto) || (!mine && !b.landed))) {
         input = guide(u.craft, b, mine ? auto : { x: b.at[0], z: b.at[2] }, planet, height);
         if (mine && b.landed) auto = null;
       }
@@ -725,6 +729,7 @@ export async function mount(host, signal, item, open) {
       fly(u, input, dt);
       u.model.show(b, dt);
     }
+    meet();
     autoButton.setAttribute('aria-pressed', String(!!auto));
 
     let text = '';
@@ -736,8 +741,7 @@ export async function mount(host, signal, item, open) {
     } else {
       const b = active.body, gap = Math.max(0, b.at[1] - height(b.at[0], b.at[2]) - active.craft.stand), flat = Math.hypot(b.v[0], b.v[2]);
       if (active.id === 'rover') {
-        const tilt = Math.round((b.tilt * 180) / Math.PI);
-        gauges([['속도', (flat * 3.6).toFixed(0) + ' km/h'], ['기울기', tilt + '°', undefined, tilt > 35], ...tally(clocked(tour.spent))]);
+        gauges([...ride.rows(flat * 3.6, airborne), ...tally(clocked(tour.spent))]);
         text = b.tilt > 1.3 && flat < 1 ? '뒤집혔습니다. ' + retry() + ' 바로 세우세요.' : '실제보다 수백 배 빠릅니다.';
         state.thrust = Math.min(0.5, flat * 0.04);
       } else {
@@ -773,14 +777,15 @@ export async function mount(host, signal, item, open) {
       q('.toast').hidden = true;
       noted = 0;
     }
+    if (invite > 0 && (invite -= dt) <= 0 && active.id === 'lander' && active.body.landed && card.hidden) say('이제 내려서 걸어 보세요. 아래 「걷기」' + (coarse.matches ? '를 누르세요.' : '나 숫자 2를 누르세요.'), 6);
     if (shown > 0 && (shown -= dt) <= 0) find.hidden = true;
     if (ending > 0 && (ending -= dt) <= 0) (card.hidden = false), (q('.toast').hidden = find.hidden = true), controls.release();
-    aim(dt);
+    chase.aim(active, dt, clock, !!offer);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     errands.carry(camera, dt);
     if (survey) analyse(dt);
-    lead(focus.x, focus.z, focus.y);
+    lead(...(active.id === 'walk' ? [active.at.x, active.at.z, active.at.y] : [active.body.at[0], active.body.at[2], active.body.at[1]]));
     land.follow(focus, camera, clock);
     const near = active.craft ? Math.max(0, active.body.gap) : 9, girth = active.craft ? active.craft.stand + 0.9 : 1;
     land.shade(focus.x, focus.z, girth * (1 + near * 0.12), active.craft ? (planet.drag > 1 ? 0.62 : 0.34) / (1 + near * 0.3) : 0);
@@ -794,7 +799,9 @@ export async function mount(host, signal, item, open) {
     if (snap) shoot();
     renderer.render(scene, camera);
   }
+  if (units[item.unit]) choose(item.unit);
   resize();
   canvas.focus({ preventScroll: true });
   frame = requestAnimationFrame(tick);
+  hangar.rest();
 }

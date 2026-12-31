@@ -26,7 +26,7 @@ const OPENING = { patience: 2600, hold: 350, seconds: 4.6 }; // ms, ms, s
 const NIGHT_FILL = 0.022; // how much of a globe's own colour its night keeps on a visit
 const UP = new THREE.Vector3(0, 1, 0);
 
-export function createScene(canvas, labelHost, { frame, start, intro, onSelectPoi, onSelectBody, onZoomOut, onDate, onArrive }) {
+export function createScene(canvas, labelHost, { frame, start, intro, asleep, onSelectPoi, onSelectBody, onZoomOut, onDate, onArrive }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -458,10 +458,13 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
   const loadAround = (navIndex) => Promise.all([...new Set([homeOf(navIndex), BODIES[navIndex - 1].id])].map(textures.start));
   const loadMoons = (navIndex) => Promise.all(BODIES.filter((b) => homeOf(b.navIndex) === homeOf(navIndex)).map((b) => textures.start(b.id)));
   const spread = () => navigator.connection?.saveData || textures.trickle(() => !paused && !opening && !camCtl.isFlying());
+  // Behind an open trip or photo the globe leaves the whole line to it.
+  let sleepers = [];
+  const awake = () => (paused || asleep ? new Promise((wake) => sleepers.push(wake)) : Promise.resolve());
   // Opening shot: hold on the night side, then cross into daylight.
   opening = !!intro && start !== 0 && !still;
-  const first = start ? textures.glimpse(BODIES[start - 1].id) : textures.startAll();
-  first.then(() => start && loadAround(start)).then(() => textures.start('sky')).then(() => start && loadMoons(start)).then(spread);
+  const first = awake().then(() => (start ? textures.glimpse(BODIES[start - 1].id) : textures.startAll()));
+  first.then(awake).then(() => start && loadAround(start)).then(awake).then(() => textures.start('sky')).then(awake).then(() => start && loadMoons(start)).then(spread);
   if (opening) {
     const S = resolveStation(start);
     const R = BODIES[start - 1].render.radius;
@@ -493,6 +496,8 @@ export function createScene(canvas, labelHost, { frame, start, intro, onSelectPo
     setRunning(value) { running = value; homing = false; },
     today() { homing = true; },
     setPaused(value) {
+      asleep = false;
+      if (!value) sleepers.splice(0).forEach((wake) => wake());
       if (paused === value) return;
       paused = value;
       keys.clear();

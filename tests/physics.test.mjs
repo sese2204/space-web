@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crafts, flare, guide, place, step, turn, verdict } from '../src/physics.js';
 import { boulder, BOULDER_CELL, createShape, inventGround } from '../src/ground-shape.js';
-import { boulderGroup, clocked, createBook, doneCount, findGoals, findShots, furnish, landingScore, lines, mineralOf, minerals, near2, nextStop, photoScore, spotOf, startTour, worded, worth } from '../src/errands.js';
+import { bonus, boulderGroup, clocked, createBook, doneCount, findGoals, findShots, furnish, landingScore, lines, mineralOf, minerals, near2, nextStop, photoScore, spotOf, startTour, worded, worth } from '../src/errands.js';
 
 const flat = () => 0;
 const worlds = { moon: { gravity: 1.62, drag: 0 }, mars: { gravity: 3.71, drag: 0.4 }, venus: { gravity: 8.87, drag: 3 }, mercury: { gravity: 3.7, drag: 0 } };
@@ -109,6 +109,20 @@ test('the rover turns briskly at speed without tipping', () => {
   assert.ok(turned > 0.5 && turned < 1.6, String(turned));
 });
 
+test('a rover runs faster downhill, brakes there, and never past a limit', () => {
+  const craft = crafts.rover, slopes = (k) => (x, z) => -z * k, top = (k, input = { drive: 1, fast: true }) => {
+    const body = place(craft, slopes(k), 0, 0);
+    run(craft, body, input, worlds.mars, 9, slopes(k));
+    return [body, Math.hypot(...body.v)];
+  };
+  const [, level] = top(0), [hill, down] = top(0.2), [, steep] = top(0.6), [, up] = top(-0.2);
+  assert.ok(down > level * 1.2 && up < level, [up, level, down].join(' '));
+  assert.ok(steep < level * 1.8, String(steep));
+  assert.ok(hill.tilt < 0.5);
+  run(craft, hill, { drive: 0, brake: true }, worlds.mars, 6, slopes(0.2));
+  assert.ok(Math.hypot(...hill.v) < 0.5);
+});
+
 const pairs = [['eagle', 'moon'], ['viking', 'mars'], ['viking', 'venus'], ['viking', 'mercury'], ['heli', 'mars']];
 
 test('holding down lands safely; diving with boost, or by hand, crashes', () => {
@@ -203,6 +217,7 @@ test('scores reward a close, gentle landing and a centred, steady photograph', (
   assert.ok(land(2, 1, 6) > land(8, 1, 6) && land(2, 1, 6) > land(2, 3, 6));
   assert.equal(land(0, 0.3, 6, true), 50);
   assert.equal(land(60, 9, 6), 0);
+  assert.deepEqual([0, 0.5, 1, 3, -1].map(bonus), [10, 5, 0, 0, 10]);
   assert.equal(photo(0, 10, 0), 100);
   assert.ok(photo(5, 10, 0) < 80 && photo(0, 28, 0) < 100 && photo(0, 10, 5) < 90);
   // Every subject has a height of its own, and the parts add up to the whole.

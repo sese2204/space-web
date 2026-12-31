@@ -2,15 +2,26 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { spacecraft } from './spacecraft.js';
+import { breathe } from './land.js';
 import { NOISE_GLSL } from './shaders.js';
 
+const SLICE = 7; // milliseconds of work between two frames: some craft arrive while another is in use
+
 /** Merges every mesh under `root` by material, in the space of `frame`. */
-function bake(root, frame, pick = () => 'body') {
+async function bake(signal, root, frame, pick = () => 'body') {
   const groups = new Map(), into = new T.Matrix4(), v = new T.Vector3(), turn = new T.Matrix3();
   root.updateWorldMatrix(true, true);
   const base = frame.matrixWorld.clone().invert();
-  root.traverse((mesh) => {
-    if (!mesh.isMesh || mesh.material.opacity === 0) return;
+  const meshes = [];
+  root.traverse((o) => o.isMesh && o.material.opacity !== 0 && meshes.push(o));
+  let since = performance.now();
+  const rest = async () => {
+    if (performance.now() - since < SLICE) return;
+    await breathe(signal);
+    since = performance.now();
+  };
+  for (const mesh of meshes) {
+    await rest();
     into.multiplyMatrices(base, mesh.matrixWorld);
     turn.getNormalMatrix(into);
     const { position, normal, uv } = mesh.geometry.attributes, index = mesh.geometry.index;
@@ -39,9 +50,10 @@ function bake(root, frame, pick = () => 'body') {
       if (!groups.has(key)) groups.set(key, { part, material: mesh.material, list: [] });
       groups.get(key).list.push(geo.toNonIndexed());
     }
-  });
+  }
   const out = {};
   for (const { part, material, list } of groups.values()) {
+    await rest();
     const mesh = new T.Mesh(mergeGeometries(list), material);
     mesh.castShadow = mesh.receiveShadow = true;
     (out[part] ??= new T.Group()).add(mesh);
@@ -108,13 +120,13 @@ function plume(width, length, y, colour) {
 }
 
 const recipes = {
-  async eagle(signal) {
-    const source = await spacecraft('eagle', signal), frame = new T.Group(), root = new T.Group();
+  async eagle(signal, source) {
+    const frame = new T.Group(), root = new T.Group();
     source.scale.setScalar(1.46);
     source.position.y = -0.15;
     frame.add(source);
     frame.updateMatrixWorld(true);
-    const parts = bake(source, frame, legs('eagle')), { body } = parts;
+    const parts = await bake(signal, source, frame, legs('eagle')), { body } = parts;
     for (const m of new Set(Object.values(parts).flatMap((p) => p.children.map((o) => o.material)))) {
       const { r, b } = m.color;
       if (!m.map && r > 0.3 && b < r * 0.3) {
@@ -134,12 +146,12 @@ const recipes = {
     root.add(body, jet, ...limbs);
     return { root, jet, limbs };
   },
-  async viking(signal) {
-    const source = await spacecraft('viking', signal), frame = new T.Group(), root = new T.Group();
+  async viking(signal, source) {
+    const frame = new T.Group(), root = new T.Group();
     source.scale.setScalar(0.234);
     frame.add(source);
     frame.updateMatrixWorld(true);
-    const parts = bake(source, frame, legs('viking')), { body } = parts, box = new T.Box3();
+    const parts = await bake(signal, source, frame, legs('viking')), { body } = parts, box = new T.Box3();
     for (const p of Object.values(parts)) box.expandByObject(p);
     for (const m of new Set(Object.values(parts).flatMap((p) => p.children.map((o) => o.material)))) {
       const { r, g, b } = m.color;
@@ -159,8 +171,8 @@ const recipes = {
     root.add(body, jets, ...limbs);
     return { root, jet: jets, limbs };
   },
-  async rover(signal) {
-    const source = await spacecraft('rover', signal), frame = new T.Group(), root = new T.Group();
+  async rover(signal, source) {
+    const frame = new T.Group(), root = new T.Group();
     // The model carries its deployment; hold the last frame.
     const mixer = new T.AnimationMixer(source);
     for (const clip of source.animations) {
@@ -173,9 +185,9 @@ const recipes = {
     frame.add(source);
     frame.updateMatrixWorld(true);
     const wheels = source.getObjectByName('Wheels_objs');
-    const split = bake(wheels, frame, (x, y, z) => (x < 0 ? 0 : 1) + 2 * (z > 0.5 ? 0 : z > -0.6 ? 1 : 2));
+    const split = await bake(signal, wheels, frame, (x, y, z) => (x < 0 ? 0 : 1) + 2 * (z > 0.5 ? 0 : z > -0.6 ? 1 : 2));
     wheels.removeFromParent();
-    const { body } = bake(source, frame);
+    const { body } = await bake(signal, source, frame);
     body.position.y = -0.8;
     root.add(body);
     const rims = Array.from({ length: 6 }, (_, i) => {
@@ -190,14 +202,15 @@ const recipes = {
     });
     return { root, rims };
   },
-  async heli(signal) {
-    const source = await spacecraft('heli', signal), frame = new T.Group(), root = new T.Group();
+  async heli(signal, source) {
+    const frame = new T.Group(), root = new T.Group();
     frame.add(source);
     frame.updateMatrixWorld(true);
     const rotors = ['rotors_01', 'rotors_02'].map((name) => source.getObjectByName(name));
-    const blades = rotors.map((obj) => bake(obj, frame).body);
+    const blades = [];
+    for (const obj of rotors) blades.push((await bake(signal, obj, frame)).body);
     rotors.forEach((obj) => obj.removeFromParent());
-    const { body } = bake(source, frame), box = new T.Box3().setFromObject(body);
+    const { body } = await bake(signal, source, frame), box = new T.Box3().setFromObject(body);
     for (const part of [body, ...blades]) {
       part.position.y = -0.3 - box.min.y;
       root.add(part);
@@ -211,13 +224,19 @@ const recipes = {
 };
 
 /** The lower half of Eagle, which stayed behind, and the flag its launch blew over. */
-export async function loadRelics(signal) {
-  const source = await spacecraft('eagle', signal), frame = new T.Group(), root = new T.Group();
+export async function loadRelics(signal, shared) {
+  // Its own copy of the materials: this one has stood in the sun for years.
+  const source = (await shared).clone(), skins = new Map(), frame = new T.Group(), root = new T.Group();
+  source.traverse((o) => {
+    if (!o.isMesh) return;
+    if (!skins.has(o.material)) skins.set(o.material, o.material.clone());
+    o.material = skins.get(o.material);
+  });
   source.scale.setScalar(1.46);
   source.position.y = -0.15;
   frame.add(source);
   frame.updateMatrixWorld(true);
-  const { body, rest } = bake(source, frame, (x, y) => (y < 3.05 ? 'body' : 'rest'));
+  const { body, rest } = await bake(signal, source, frame, (x, y) => (y < 3.05 ? 'body' : 'rest'));
   rest?.children.forEach((o) => o.geometry.dispose());
   for (const { material: m } of body.children) {
     const { r, b } = m.color;
@@ -247,8 +266,9 @@ export async function loadRelics(signal) {
   return { root, flag };
 }
 
-export async function loadCraft(name, signal) {
-  const made = await recipes[name](signal);
+/** `source`: the model as it was read, if something else needs it too. */
+export async function loadCraft(name, signal, source = spacecraft(name, signal)) {
+  const made = await recipes[name](signal, await source);
   let clock = 0, wrecked = false, loose = [];
   const skins = new Set();
   made.root.traverse((o) => o.isMesh && o.material.isMeshStandardMaterial && skins.add(o.material));
@@ -316,7 +336,7 @@ export async function loadCraft(name, signal) {
         axle.rotation.x = body.rolling / 0.263;
       });
       if (made.blades) {
-        const power = body.landed || body.broken ? 0 : 1;
+        const power = body.landed || body.broken || body.tilt > 1 ? 0 : 1;
         body.spin = (body.spin ?? 0) + (power - (body.spin ?? 0)) * Math.min(1, dt * 1.6);
         made.blades.forEach((b, i) => (b.rotation.y += (i ? -1 : 1) * body.spin * 38 * dt));
         made.blur.material.opacity = 0.2 * body.spin;

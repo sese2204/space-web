@@ -52,6 +52,17 @@ export function eclipses(ms) {
 }
 
 const observer = ({ lat, lon }) => new Observer(lat, lon, 20);
+const MINUTE = 60000;
+/** How long before and after its deepest moment the moon first and last touches
+ * the sun, in whole minutes. The two sides are seldom equally long. */
+function contacts(peak, place) {
+  const [before, after] = [-1, 1].map((way) => {
+    let n = 1;
+    while (n < 240 && solarView(peak + way * n * MINUTE, place).covered) n++;
+    return n * MINUTE;
+  });
+  return { before, after };
+}
 /** How one place sees a solar eclipse near this moment, or null if it does not. */
 export function localEclipse(peak, place) {
   const found = SearchLocalSolarEclipse(new Date(peak - DAY), observer(place));
@@ -60,18 +71,18 @@ export function localEclipse(peak, place) {
     // The search passes over an eclipse that begins and ends in the dark, as
     // near a pole in winter, where the sun only grazes the horizon at its height.
     const { covered, altitude } = solarView(peak, place);
-    return covered && altitude > SUNRISE ? { kind: covered === 1 ? 'total' : 'partial', peak, covered, altitude, total: 0 } : null;
+    return covered && altitude > SUNRISE ? { kind: covered === 1 ? 'total' : 'partial', peak, covered, altitude, total: 0, ...contacts(peak, place) } : null;
   }
   if (found.peak.altitude < 0) return null;
   const total = found.kind === 'total' ? (found.total_end.time.date - found.total_begin.time.date) / 2 : 0;
-  return { kind: found.kind, peak: at, covered: found.obscuration, altitude: found.peak.altitude, total };
+  return { kind: found.kind, peak: at, covered: found.obscuration, altitude: found.peak.altitude, total, ...contacts(at, place) };
 }
 /** Milliseconds from the deepest moment at u (-1..1) of the way through a solar
- * eclipse. Time slows in the middle, and again as totality (`total` long on
- * either side) begins and ends, where the last light goes within seconds. */
-export function solarPace(u, total = 0) {
-  const a = Math.abs(u),
-    half = 78 * 60000;
+ * eclipse lasting `half` on this side of it. Time slows in the middle, and again
+ * as totality (`total` long on either side) begins and ends, where the last
+ * light goes within seconds. */
+export function solarPace(u, total, half) {
+  const a = Math.abs(u);
   if (!total) return Math.sign(u) * a ** 2.5 * half;
   const edge = 0.26,
     slow = Math.min(120000, total / edge / 2),

@@ -22,7 +22,7 @@ const trips = {
     ],
   },
   uranus: {
-    code: '보이저 2호 접근 · 경로와 축척은 연출', haze: [0.5, 0.86, 0.95], thick: 1.03, thin: 3, ambient: 0.03, turn: 0, exposure: 1.05, duration: 40, rings: true,
+    code: '보이저 2호 접근 · 경로와 축척은 연출', haze: [0.5, 0.86, 0.95], thick: 1.03, thin: 3, ambient: 0.03, turn: 0, tint: [0.4, 1.28, 1.42], exposure: 1.45, duration: 40, rings: true,
     steps: [[0, '옆으로 누운 행성', '1986년 천왕성은 남극을 태양 쪽으로 두고 있었습니다. 고리는 과녁처럼 보였습니다.'], [0.36, '고리 곁으로', '고리는 석탄처럼 어둡고 대부분 폭이 10 km도 되지 않습니다.'], [0.62, '역광 속의 고리', '해를 마주 보면 숨어 있던 먼지 고리들이 드러납니다.']],
     // Gravity hurries the flyby through its closest stretch. The gaze runs
     // ahead to the horizon, lets it sweep past, then looks back.
@@ -118,6 +118,15 @@ export function build({ scene, camera, light, state, info, tool, seek, item, ren
   light.color.set(0xfff6ea);
   scene.children.find((o) => o.isHemisphereLight).intensity = spec.ambient;
   planet.material.map.anisotropy = 8;
+  if (spec.tint) {
+    // The map's faint reds and greys wash out under film-like tones, so only
+    // its brightness is kept and the colour is matched to Voyager's picture.
+    planet.material.onBeforeCompile = (shader) => {
+      shader.uniforms.hue = { value: new T.Vector3(...spec.tint) };
+      shader.fragmentShader = 'uniform vec3 hue;\n' + shader.fragmentShader.replace(
+        '#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb=dot(diffuseColor.rgb,vec3(.3,.5,.2))*hue;');
+    };
+  }
   if (spec.rings) planet.quaternion.setFromUnitVectors(new T.Vector3(0, -1, 0), SUN);
   else planet.rotation.set(0.42, spec.turn, 0, 'XYZ');
   const uniforms = { sun: { value: SUN }, tint: { value: new T.Vector3(...spec.haze) }, top: { value: spec.thick }, thin: { value: spec.thin } };

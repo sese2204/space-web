@@ -20,7 +20,7 @@ function control(label) {
 }
 const clock = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
-export function mountVideo(stage, item, fail) {
+export function mountVideo(stage, item, { fail, onEnd, onPlay }) {
   const video = document.createElement('video');
   video.playsInline = true;
   video.setAttribute('aria-label', item.title);
@@ -60,13 +60,24 @@ export function mountVideo(stage, item, fail) {
   play.button.onclick = video.onclick = toggle;
   sound.button.onclick = () => (video.muted = !video.muted);
   video.onvolumechange = () => sound.face(video.muted ? 'muted' : 'sound', video.muted ? '소리 켜기' : '소리 끄기');
+  video.onended = () => {
+    stage.classList.add('ended');
+    onEnd?.();
+  };
   video.onplay = video.onpause = () => {
+    if (!video.paused) {
+      stage.classList.remove('ended');
+      onPlay?.();
+    }
     play.face(video.paused ? 'play' : 'pause', video.paused ? '재생' : '일시 정지');
     stir();
   };
   video.ontimeupdate = video.onloadedmetadata = tell;
   line.oninput = () => {
     dragging = true;
+    // Whoever goes back to look again is not done with the film.
+    stage.classList.remove('ended');
+    onPlay?.();
     if (video.duration) video.currentTime = line.value * video.duration;
     tell();
   };
@@ -80,7 +91,7 @@ export function mountVideo(stage, item, fail) {
     unmount() {
       clearTimeout(timer);
       stage.removeEventListener('pointermove', stir);
-      stage.classList.remove('quiet');
+      stage.classList.remove('quiet', 'ended');
     },
   };
 }
@@ -93,7 +104,7 @@ export function mountSound(stage, track) {
   const { button, face } = control(['sound', '화성 현장음 듣기']);
   button.className = 'sound';
   const label = document.createElement('span');
-  label.textContent = '현장음 듣기';
+  label.textContent = '화성의 바람 소리 듣기';
   const line = document.createElement('i');
   button.append(label, line);
   let fade = 0, wanted = false;
@@ -111,7 +122,7 @@ export function mountSound(stage, track) {
   function rest() {
     wanted = false;
     face('sound', '화성 현장음 듣기');
-    label.textContent = '현장음 듣기';
+    label.textContent = '화성의 바람 소리 듣기';
     button.classList.remove('on');
   }
   function broken() {

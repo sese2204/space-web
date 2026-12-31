@@ -105,15 +105,32 @@ test('an eclipse where the sun only grazes the horizon still has a place to see 
   assert.equal(localEclipse(solar.peak, { lat: -66.8, lon: 110.6 }), null);
 });
 
+test('an eclipse is followed from an untouched sun to an untouched sun', () => {
+  const visible = [[homecoming.peak, homecoming.place], [homecoming.peak, seoul], [nextOver(seoul, Date.UTC(2027, 0, 1)).peak, seoul]];
+  const [annular] = eclipses(Date.UTC(2027, 0, 1));
+  visible.push([annular.peak, { lat: annular.lat, lon: annular.lon }]);
+  for (const [peak, place] of visible) {
+    const seen = localEclipse(peak, place);
+    for (const [u, half] of [[-1, seen.before], [1, seen.after]]) {
+      const end = seen.peak + solarPace(u, seen.total, half);
+      assert.equal(solarView(end, place).covered, 0);
+      // It stops as the moon lets go, not long afterwards.
+      assert.ok(solarView(end - u * 60000, place).covered > 0);
+    }
+  }
+  const { before, after } = localEclipse(homecoming.peak, homecoming.place);
+  assert.ok(after > before);
+});
+
 test('eclipse time only runs forward and slows as totality begins and ends', () => {
-  const { total } = localEclipse(homecoming.peak, homecoming.place);
+  const { total, after } = localEclipse(homecoming.peak, homecoming.place);
   near(total / 1000, 55, 10);
   for (const length of [0, 5000, total, 225000]) {
-    near(solarPace(0, length), 0, 1e-6);
-    near(solarPace(1, length), 78 * 60000, 1e-6);
-    for (let u = -1; u < 1; u += 0.01) assert.ok(solarPace(u + 0.01, length) > solarPace(u, length));
+    near(solarPace(0, length, after), 0, 1e-6);
+    near(solarPace(1, length, after), after, 1e-6);
+    for (let u = -1; u < 1; u += 0.01) assert.ok(solarPace(u + 0.01, length, after) > solarPace(u, length, after));
   }
-  const speed = (u) => solarPace(u + 0.005, total) - solarPace(u - 0.005, total);
+  const speed = (u) => solarPace(u + 0.005, total, after) - solarPace(u - 0.005, total, after);
   assert.ok(speed(0.26) < speed(0) && speed(0.26) < speed(0.4));
 });
 

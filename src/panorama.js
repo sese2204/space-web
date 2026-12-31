@@ -6,6 +6,7 @@ const RAD = Math.PI / 180;
 const WIDEST = 78, START = 62; // vertical field of view, degrees
 const TILT = [-58, 20];
 const DRIFT = 1.1; // degrees per second until someone takes hold
+const CHASE = 13; // how eagerly the lens follows the wheel
 
 const vertex = `#version 300 es
 in vec2 p; out vec2 at; void main(){ at=p; gl_Position=vec4(p,0.,1.); }`;
@@ -107,7 +108,10 @@ export function canLookAround() {
   return !!gl;
 }
 
-export function mountPanorama(stage, record, fail) {
+/** Degrees from the middle of the view to a point `at` (-1 to 1 across it). */
+export const angleOff = (at, fov, aspect = 1) => Math.atan(at * aspect * Math.tan((fov * RAD) / 2)) / RAD;
+
+export function mountPanorama(stage, record, { ready, fail, onTap }) {
   const canvas = document.createElement('canvas');
   canvas.className = 'image-view draggable';
   canvas.tabIndex = 0;
@@ -120,10 +124,11 @@ export function mountPanorama(stage, record, fail) {
   const { horizon, covers, facing } = record.sphere;
   const img = new Image();
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const fingers = new Map();
+  const fingers = new Map(), taps = tapCounter();
   let gl, at, frame = 0, last = 0, ended = false;
   let yaw = facing * 360, pitch = -7, fov = START;
   let speed = still ? [0, 0] : [DRIFT, 0], held = false, idle = !still;
+  let goal = START, aim = [0, 0];
   const scale = () => img.naturalWidth / 360; // photograph pixels per degree
   // Past one photograph pixel per screen pixel there is nothing more to see.
   const closest = () => Math.min(START / 1.4, Math.max(14, canvas.clientHeight / scale()));
@@ -138,6 +143,10 @@ export function mountPanorama(stage, record, fail) {
       pitch += speed[1] * dt;
       if (!idle) speed = speed.map((v) => v * Math.exp(-3.2 * dt));
     }
+    if (goal !== fov) {
+      const left = Math.log(goal / fov);
+      zoomTo(still || Math.abs(left) < 0.002 ? goal : fov * Math.exp(left * (1 - Math.exp(-CHASE * dt))));
+    }
     pitch = Math.max(TILT[0], Math.min(TILT[1], pitch));
     const w = canvas.clientWidth, h = canvas.clientHeight, ratio = Math.min(devicePixelRatio, 2);
     if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
@@ -149,8 +158,9 @@ export function mountPanorama(stage, record, fail) {
     gl.uniform2f(at('lens'), (tan * w) / Math.max(1, h), tan);
     gl.uniform2f(at('look'), yaw * RAD, pitch * RAD);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    zoom.textContent = fov < START - 1 ? '− 원래 크기' : '＋ 확대';
-    if (idle || held || Math.hypot(...speed) > 0.05) wake();
+    const label = goal < START - 1 ? '− 원래 크기' : '＋ 확대';
+    if (zoom.textContent !== label) zoom.textContent = label;
+    if (idle || held || goal !== fov || Math.hypot(...speed) > 0.05) wake();
     else last = 0;
   }
   function wake() {
@@ -160,15 +170,33 @@ export function mountPanorama(stage, record, fail) {
     if (idle) speed = [0, 0];
     idle = false;
   }
+  /** Changes the lens while the detail under `aim` stays where it is. */
+  function zoomTo(next) {
+    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    yaw += angleOff(aim[0], fov, aspect) - angleOff(aim[0], next, aspect);
+    pitch += angleOff(aim[1], fov) - angleOff(aim[1], next);
+    fov = next;
+  }
+  const within = (next) => Math.max(closest(), Math.min(WIDEST, next));
+  function point(x, y) {
+    const r = canvas.getBoundingClientRect();
+    aim = [((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2];
+  }
   function widen(ratio) {
     take();
-    fov = Math.max(closest(), Math.min(WIDEST, fov * ratio));
+    goal = within(goal * ratio);
+    wake();
+  }
+  function toggle() {
+    take();
+    goal = goal < START - 1 ? START : within(START / 2);
     wake();
   }
   const perPixel = () => fov / Math.max(1, canvas.clientHeight);
 
   canvas.onwheel = (e) => {
     e.preventDefault();
+    point(e.clientX, e.clientY);
     widen(Math.exp(0.0012 * e.deltaY * (e.deltaMode ? 16 : 1)));
   };
   canvas.onpointerdown = (e) => {
@@ -178,6 +206,8 @@ export function mountPanorama(stage, record, fail) {
     take();
     held = true;
     speed = [0, 0];
+    if (fingers.size === 1) taps.down(e);
+    else taps.drop();
   };
   canvas.onpointermove = (e) => {
     const before = fingers.get(e.pointerId);
@@ -186,7 +216,10 @@ export function mountPanorama(stage, record, fail) {
     const other = [...fingers.values()].find((f) => f.pointerId !== e.pointerId);
     if (other) {
       const reach = (f) => Math.max(1, Math.hypot(f.clientX - other.clientX, f.clientY - other.clientY));
-      return widen(reach(before) / reach(e));
+      point((e.clientX + other.clientX) / 2, (e.clientY + other.clientY) / 2);
+      zoomTo(within((fov * reach(before)) / reach(e)));
+      goal = fov;
+      return wake();
     }
     const turn = [(before.clientX - e.clientX) * perPixel(), (e.clientY - before.clientY) * perPixel()];
     const took = Math.max(8, e.timeStamp - before.timeStamp) / 1000;
@@ -199,26 +232,36 @@ export function mountPanorama(stage, record, fail) {
     const before = fingers.get(e.pointerId);
     fingers.delete(e.pointerId);
     held = fingers.size > 0;
+    const count = before ? taps.up({ clientX: before.clientX, clientY: before.clientY, timeStamp: e.timeStamp }) : 0;
+    if (count) onTap?.(before);
+    if (count === 2) {
+      point(before.clientX, before.clientY);
+      toggle();
+    }
     // Stopping before letting go means "stay here".
     if (still || held || (before && e.timeStamp - before.timeStamp > 80)) speed = [0, 0];
     wake();
   };
-  canvas.onkeydown = (e) => {
+  canvas.onpointercancel = () => taps.drop();
+  function key(e) {
+    const by = { '+': 1 / 1.35, '=': 1 / 1.35, '-': 1.35, _: 1.35 }[e.key];
+    if (by) {
+      aim = [0, 0];
+      return widen(by), true;
+    }
     const push = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
-    if (!push) return;
-    e.preventDefault();
-    e.stopPropagation();
+    if (!push) return false;
     take();
     if (still) {
       yaw += push[0] * 6;
       pitch += push[1] * 6;
     } else speed = push.map((v, i) => (v ? v * fov * 0.75 : speed[i]));
     wake();
-  };
+    return true;
+  }
   zoom.onclick = () => {
-    take();
-    fov = fov < START - 1 ? START : START / 2;
-    wake();
+    aim = [0, 0];
+    toggle();
   };
   const observer = new ResizeObserver(wake);
   observer.observe(canvas);
@@ -251,8 +294,8 @@ export function mountPanorama(stage, record, fail) {
       console.error('[exoscape] panorama', error);
       return fail();
     }
-    stage.classList.remove('loading');
-    wake();
+    draw(performance.now());
+    ready(canvas);
   }
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault(); // asks the browser to give it back
@@ -264,12 +307,36 @@ export function mountPanorama(stage, record, fail) {
   img.onload = prepare;
   img.onerror = fail;
   img.src = './media/' + record.file;
-  return () => {
-    ended = true;
-    cancelAnimationFrame(frame);
-    observer.disconnect();
-    img.onload = img.onerror = null;
-    img.src = '';
-    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  return {
+    key,
+    unmount() {
+      ended = true;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      img.onload = img.onerror = null;
+      img.src = '';
+      canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+    },
+  };
+}
+
+const STILL_PX = 10, QUICK_MS = 300, AGAIN_MS = 320, AGAIN_PX = 40;
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const spot = (e) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
+
+/** Tells a tap (1) and a second one in the same place (2) from a drag (0). */
+export function tapCounter() {
+  let began = null, before = null;
+  return {
+    down: (e) => (began = spot(e)),
+    drop: () => (began = null),
+    up(e) {
+      const now = spot(e), start = began, first = before;
+      began = before = null;
+      if (!start || apart(start, now) > STILL_PX || now.at - start.at > QUICK_MS) return 0;
+      if (first && now.at - first.at < AGAIN_MS && apart(first, now) < AGAIN_PX) return 2;
+      before = now;
+      return 1;
+    },
   };
 }

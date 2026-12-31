@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDeal, iceSpots, toolSpots, tour } from '../src/deal.js';
+import { createDeal, iceSpots, rockSpots, toolSpots, tour } from '../src/deal.js';
 
-for (const [name, spots] of Object.entries({ toolSpots, iceSpots })) {
+for (const [name, spots] of Object.entries({ toolSpots, iceSpots, rockSpots })) {
   test(name + ': rounds change places but not length', () => {
     let seed = 5;
     const deal = createDeal(spots, () => (seed = (seed * 16807) % 2147483647) / 2147483647), seen = new Set();

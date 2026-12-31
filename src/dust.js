@@ -25,20 +25,19 @@ export function createDust(planet, count = 1400) {
   const points = new T.Points(geo, mat);
   points.frustumCulled = false;
   points.renderOrder = 3;
-  const soil = new T.Color(planet.dust).multiplyScalar(planet.drag > 1 ? 0.95 : planet.drag ? 1.15 : 0.85), hot = new T.Color(4, 1.7, 0.5), soot = new T.Color(0.035, 0.032, 0.03);
+  const soil = new T.Color(planet.dust).multiplyScalar(planet.drag > 1 ? 0.95 : planet.drag ? 1.15 : 0.85), hot = new T.Color(4, 1.7, 0.5), soot = new T.Color(0.035, 0.032, 0.03), rubble = soil.clone().multiplyScalar(0.3);
   let next = 0;
   return {
     points,
-    throw(x, y, z, vx, vy, vz, { life = 2, size = 0.5, grow = 1.5, alpha = 0.35, spark = false, smoke = false } = {}) {
-      const i = next;
+    throw(x, y, z, vx, vy, vz, { life = 2, size = 0.5, grow = 1.5, alpha = 0.35, spark = false, smoke = false, chip = false } = {}) {
+      // Splinters of stone fly like sparks, but dark.
+      const i = next, solid = spark || chip;
       next = (next + 1) % count;
       at.set([x, y, z], i * 3);
       v.set([vx, vy, vz], i * 3);
-      born.set([0, life, size, spark ? 0 : grow], i * 4);
-      look.set([size, alpha, Math.random(), spark ? 0 : 1], i * 4);
-      (spark ? hot : smoke ? soot : soil).toArray(hue, i * 3);
-      born[i * 4 + 3] = spark ? -1 : grow;
-      v[i * 3 + 1] = vy;
+      look.set([size, alpha, Math.random(), solid ? 0 : 1], i * 4);
+      (spark ? hot : smoke ? soot : chip ? rubble : soil).toArray(hue, i * 3);
+      born.set([0, life, size, solid ? -1 : grow], i * 4);
       alphas[i] = alpha;
       rise[i] = smoke ? 1.6 : 0;
     },
@@ -75,8 +74,9 @@ export function createTracks(count = 5200) {
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, side: T.DoubleSide,
     vertexShader: 'varying vec2 u; varying float far; void main(){ u=uv; vec4 p=modelViewMatrix*vec4(position,1.); far=-p.z; gl_Position=projectionMatrix*p; }',
     fragmentShader: `varying vec2 u; varying float far; void main(){ float x=abs(u.x*2.-1.); float edge=smoothstep(1.,.82,x);
-      float bars=smoothstep(.25,.6,abs(fract(u.y*9.)-.5)*2.); bars=mix(bars,.5,smoothstep(5.,22.,far));
-      gl_FragColor=vec4(vec3(.02,.012,.008),edge*(.13+.17*bars)*(1.-smoothstep(60.,130.,far))); }`,
+      // Loose soil slumps back into the marks of the treads, here more than there.
+      float slump=.5+.5*sin(u.y*2.3+sin(u.y*5.1+x*2.)*1.4), bars=smoothstep(.1,.9,abs(fract(u.y*13.+x*x*.35)-.5)*2.); bars=mix(bars,.5,max(.35+.5*slump,smoothstep(4.,14.,far)));
+      gl_FragColor=vec4(vec3(.02,.012,.008),edge*(.15+.13*bars)*(1.-smoothstep(60.,130.,far))); }`,
   }));
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;

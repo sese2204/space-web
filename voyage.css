@@ -56,9 +56,9 @@
 #exo-root:not(.focused)::after { transition: opacity 1.1s ease; }
 #exo-root.arriving:not(.focused)::after { opacity: 0; transition: none; }
 .hint-text,.scale-note { font-variant-numeric: tabular-nums; }
-.birth-form,.birth-card { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%,-50%); }
+.birth-form { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%,-50%); }
 .birth-form { width: min(760px,92vw); text-align: center; text-shadow: 0 2px 24px #000c; }
-.birth-form[hidden],.birth-card[hidden] { display: none; }
+.birth-form[hidden],.birth-deck[hidden],.birth-deck [hidden] { display: none; }
 .birth-form h3 { font: 500 17px var(--sans); color: #d5e6ff; margin: 0; }
 .digits { display: flex; justify-content: center; align-items: baseline; gap: clamp(10px,2.6vw,30px); margin: 14px 0 30px; }
 .digits label { display: flex; align-items: baseline; gap: 5px; }
@@ -69,22 +69,64 @@
 .digits input::placeholder { color: #ffffff2e; }
 .voyage .digits input:focus { border-color: #ffd59a; box-shadow: 0 1px #ffd59a; }
 .voyage .birth-form button { height: 50px; padding: 0 30px; border-radius: 99px; border: 1px solid #ffffff59; background: #ffffff14; color: #fff; font-size: 16px; font-weight: 600; transition: background .3s,color .3s; }
-.voyage .birth-form.ready button,.tools .primary,.birth-card .save { background: #fff; color: #071528; font-weight: 600; }
+.voyage .birth-form.ready button,.tools .primary,.birth-deck .more { background: #fff; color: #071528; font-weight: 600; }
 .birth-form p { margin: 18px 0 0; font-size: 12px; line-height: 1.6; color: #b4c8e2; }
 .birth-form p.wrong { color: #ffc48f; }
-.birth-card { display: grid; gap: 12px; justify-items: center; top: 50%; }
-.birth-card img { display: block; height: min(70vh,112vw); max-width: 90vw; border-radius: 14px; box-shadow: 0 24px 100px #000,0 0 0 1px #ffffff30; animation: card-in .9s cubic-bezier(.2,.8,.2,1); }
-.birth-card div { display: flex; gap: 8px; }
-.birth-card button { background: #0d1624; }
-@keyframes card-in { from { opacity: 0; transform: translateY(30px) scale(.94); } }
+.birth-form .promise { margin: 6px 0 0; font-size: 14px; color: #ffd9a0; }
+/* Birthday cards: paper in a CSS 3D room, over the scene. */
+.birth-deck { position: absolute; inset: 0; z-index: 4; overflow: hidden; user-select: none; -webkit-user-select: none; background: radial-gradient(#02050b66,#02050bb8); animation: deck-in .6s ease both; transition: background-color .5s; }
+.birth-deck[data-mode=one],.birth-deck[data-mode=all] { background-color: #02050b8c; }
+@keyframes deck-in { from { opacity: 0; } }
+.birth-deck .lead { position: absolute; z-index: 2; left: 0; right: 0; top: max(18px,3.4%); margin: 0; text-align: center; font: 600 clamp(16px,2vw,22px) var(--sans); color: #fff; text-shadow: 0 2px 14px #000; pointer-events: none; }
+.birth-deck[data-mode=one] .lead { font-size: 14px; top: 12px; color: #d5e4fa; }
+.table { position: absolute; left: 50%; top: 50%; width: 0; height: 0; perspective: 1500px; }
+.birth-card { position: absolute; width: var(--w); height: var(--h); left: calc(var(--w) / -2); top: calc(var(--h) / -2); --r: calc(var(--w) * .035); transform-style: preserve-3d; transition: transform .62s cubic-bezier(.22,.8,.26,1),filter .5s; }
+.birth-deck[data-mode=one] .birth-card:not(.held) { filter: brightness(.34); }
+.turn { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateY(180deg); }
+.open .turn { transform: none; }
+.held.open .turn { transform: rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)); transition: transform .18s ease-out; }
+.turn > * { position: absolute; inset: 0; border-radius: var(--r); overflow: hidden; }
+.sheet { background: #d9c7a2; }
+.sheet:nth-child(1) { transform: translateZ(-3px); box-shadow: 0 0 calc(var(--w) * .07) #000c; }
+.sheet:nth-child(2) { transform: translateZ(-1.5px); }
+.sheet:nth-child(4) { transform: translateZ(1.5px); }
+.sheet:nth-child(5) { transform: translateZ(3px); }
+.birth-card .back,.birth-card .front { backface-visibility: hidden; -webkit-backface-visibility: hidden; background: #070d20 center/100% 100%; }
+.birth-card .back { transform: rotateY(180deg) translateZ(3.6px); background-image: var(--back); }
+.birth-card .front { transform: translateZ(3.6px); box-shadow: inset 0 0 0 1px #ffffff40; }
+.birth-card img { display: block; width: 100%; height: 100%; }
+.turn b { position: absolute; inset: 0; opacity: 0; background: linear-gradient(105deg,transparent 22%,#ffe9c02e 38%,#fff8e8a6 50%,#cfe4ff33 62%,transparent 78%); mix-blend-mode: screen; }
+.voyage .birth-card button { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: var(--r); background: none; transform: translateZ(5px); }
+.voyage .birth-card button:focus-visible { outline: 3px solid #ffd59a; outline-offset: 5px; }
+.birth-card button:disabled { visibility: hidden; }
+@media (hover:hover) { .birth-deck:not([data-mode=one]) .birth-card:has(button:hover) .turn { translate: 0 calc(var(--h) * -.07); } .turn { transition: translate .25s ease-out; } }
+.halo { position: absolute; left: calc(50% + var(--x,0px)); top: 50%; width: calc(var(--w) * 1.9); height: calc(var(--h) * 1.6); margin: calc(var(--h) * -.8) 0 0 calc(var(--w) * -.95); opacity: 0; background: radial-gradient(closest-side,#fff1d2cc,#ffce8147 45%,transparent); pointer-events: none; }
+.birth-deck .acts { position: absolute; z-index: 10; left: 0; right: 0; bottom: max(18px,env(safe-area-inset-bottom)); display: flex; justify-content: center; align-items: center; gap: 8px; }
+.birth-deck .acts button { margin: 0; background: #0d1624; }
+.voyage .birth-deck .acts .more { background: #fff; color: #071528; }
+.birth-deck .acts[hidden],.birth-deck .tell { display: none; }
+@media (prefers-reduced-motion:reduce) {
+  .birth-deck,.birth-card,.birth-deck .turn { animation: none; transition: none; }
+  .birth-deck .front { transition: opacity .25s; }
+  .birth-card:not(.open) .front { opacity: 0; }
+}
+/* On its side a phone has no height for words below the card. */
+.birth-deck.wide .tell { display: block; position: absolute; z-index: 2; left: calc(50% + var(--x) + var(--w) / 2 + 26px); right: 20px; bottom: 50%; text-align: left; text-shadow: 0 2px 12px #000; }
+.birth-deck.wide .tell[hidden] { display: none; }
+.wide .tell strong { display: block; font: 600 27px/1.25 var(--sans); color: #fff; word-break: keep-all; }
+.wide .tell span { display: block; margin-top: 8px; font: 14px/1.55 var(--sans); color: #d5e4fa; word-break: keep-all; }
+.birth-deck.wide[data-mode=one] .acts { left: calc(50% + var(--x) + var(--w) / 2 + 26px); right: 16px; bottom: auto; top: calc(50% + 14px); flex-wrap: wrap; justify-content: flex-start; }
+.birth-deck.wide[data-mode=one] .lead { left: calc(50% + var(--x) + var(--w) / 2 + 26px); text-align: left; }
+.birth-deck.wide .lead { top: 8px; }
+.birth-deck.wide .acts { bottom: 8px; }
 /* Entering by zooming out: the scene fades in over the globe being left. */
 .explore.seamless,.explore.seamless .workspace { background: transparent; }
 .explore.seamless header { background: #050810; }
 .explore.seamless::backdrop { background: transparent; }
 .explore.seamless :is(header,.voyage) { animation: arrive 1.1s ease both; }
 @keyframes arrive { from { opacity: 0; } }
-@media (prefers-reduced-motion:reduce) { .explore.seamless :is(header,.voyage),.birth-card img { animation: none; } }
-.voyage:has(.birth-card:not([hidden])) .instrument { visibility: hidden; }
+@media (prefers-reduced-motion:reduce) { .explore.seamless :is(header,.voyage) { animation: none; } }
+.voyage:has(.birth-deck:not([hidden])) .instrument { visibility: hidden; }
 /* Time travel */
 .time-panel { display: grid; justify-items: center; gap: 10px; margin-bottom: 4px; }
 .time-panel[hidden] { display: none; }
@@ -125,7 +167,7 @@
 .instruments summary::-webkit-details-marker { display: none; }
 .instruments summary::after { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 2px 3px 9px; border: solid #a9c0dc; border-width: 0 1px 1px 0; transform: rotate(45deg); }
 /* Low windows: a phone on its side, or a short desktop window. */
-.voyage:has(.birth-card:not([hidden])) .deck { visibility: hidden; }
+.voyage:has(.birth-deck:not([hidden])) .deck { visibility: hidden; }
 @media (max-height:560px) {
   .instrument h2 { font-size: 22px; margin: 2px 0 4px; }
   .instrument p { max-width: 46vw; line-height: 1.45; }
@@ -136,7 +178,6 @@
   .voyage .sight { height: 42px; }
   .digits { margin: 8px 0 14px; }
   .voyage .digits input { font-size: 52px; }
-  .birth-card img { height: 62vh; }
 }
 /* The scene fills the window, so its focus mark is only a hint at the edge. */
 .voyage canvas:focus-visible:not(.by-hand) { outline: 1px solid #a8d4ff4d; outline-offset: -4px; }
@@ -147,3 +188,44 @@
   .chrono .sights { position: absolute; left: 196px; right: 0; bottom: 2px; }
   .watching .time-note { position: absolute !important; inset: auto 0 46px auto !important; margin: 0 !important; max-width: calc(100% - 316px); padding: 8px 16px; font-size: 12px; }
 }
+/* A photograph laid over a scene, and the seam between the two. */
+.overlay { --cut: 100%; position: absolute; inset: 0; z-index: 2; overflow: hidden; touch-action: none; cursor: ew-resize; user-select: none; -webkit-user-select: none; }
+.overlay[hidden] { display: none; }
+.overlay > * { opacity: 0; transition: opacity .35s ease; pointer-events: none; }
+.overlay.laid > * { opacity: 1; }
+.overlay .print { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--cut)); }
+.overlay .print img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; }
+.overlay .seam { position: absolute; top: 0; bottom: 0; left: var(--cut); width: 1px; background: #ffffffd9; box-shadow: 0 0 10px #0009; outline: 0; }
+.overlay .seam i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px; border-radius: 50%; border: 1px solid #ffffffd9; background: #0a132299; backdrop-filter: blur(6px); }
+.overlay .seam i::before,.overlay .seam i::after { content: ''; position: absolute; top: 50%; width: 8px; height: 8px; margin-top: -4px; border: solid #fff; border-width: 0 0 1.5px 1.5px; }
+.overlay .seam i::before { left: 12px; transform: rotate(45deg); }
+.overlay .seam i::after { right: 12px; transform: rotate(-135deg); }
+.overlay .seam:focus-visible i { box-shadow: 0 0 0 3px #a8d4ff80; }
+.overlay .side { position: absolute; top: 18px; left: 4%; max-width: min(40%,300px); padding: 9px 15px 10px; border-radius: 14px; background: #060b14a8; font: 13px/1.45 var(--sans); color: #cfe0f6; word-break: keep-all; }
+.overlay .side b { display: block; font: 600 15px/1.4 var(--sans); color: #fff; }
+.overlay .side.shot { left: auto; right: 4%; }
+.overlay.laid .side.thin { opacity: 0; }
+.overlay-foot { position: absolute; left: 50%; bottom: max(18px,env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(92%,620px); padding: 14px 20px 15px; border-radius: 18px; background: #060b14bd; text-align: center; font: 12px/1.5 var(--sans); }
+.overlay-foot p { margin: 0 0 3px; font-size: 14px; line-height: 1.55; color: #eaf3ff; word-break: keep-all; }
+.overlay-foot a { color: #a9c0dc; text-underline-offset: 3px; }
+.overlay-foot div { display: flex; justify-content: center; gap: 8px; margin-top: 11px; }
+.overlay.laid .overlay-foot :is(a,button) { pointer-events: auto; }
+.voyage::after { transition: opacity .5s ease; }
+.voyage :is(.instrument,.deck) { transition: opacity .35s ease,visibility .35s; }
+.voyage.matching::after { opacity: 0; }
+.voyage.matching :is(.instrument,.deck) { opacity: 0; visibility: hidden; }
+@media (max-width:620px),(max-height:540px) {
+  .overlay .side { top: 10px; padding: 7px 11px 8px; font-size: 12px; }
+  .overlay .side b { font-size: 13px; }
+  .overlay-foot { padding: 10px 14px 12px; bottom: max(10px,env(safe-area-inset-bottom)); }
+  .overlay-foot p { font-size: 13px; }
+}
+@media (max-height:540px) {
+  .overlay-foot { display: flex; align-items: center; gap: 14px; text-align: left; max-width: 94%; }
+  .overlay-foot p { margin: 0; font-size: 12px; } .overlay-foot div { margin: 0; flex: none; }
+  .overlay-foot a { flex: none; max-width: 130px; }
+}
+@media (prefers-reduced-motion:reduce) { .overlay > *,.voyage :is(.instrument,.deck),.voyage::after { transition: none; } }
+/* Star names in the live sky's sentence turn the view to the star. */
+.voyage .instrument .star-name { pointer-events: auto; display: inline; height: auto; padding: 4px 0; border: 0; border-bottom: 1px solid #ffe2a0a6; border-radius: 0; background: none; color: #ffe2a0; font: inherit; text-shadow: inherit; }
+.voyage .instrument .star-name:hover { color: #fff; border-color: #fff; background: none; }

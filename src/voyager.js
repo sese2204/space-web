@@ -3,7 +3,7 @@ import { clamp, smooth } from './voyage.js';
 import { STARS_URL } from './config.js';
 import { spacecraft } from './spacecraft.js';
 import { paleDot } from './pale-dot.js';
-import { createFlow, createHeavens, direction, flare, flyBy, world } from './lightride.js';
+import { caption, createFlow, createHeavens, direction, flare, flyBy, world } from './lightride.js';
 import { fieldNotes } from './field-notes.js';
 import { observations } from './observations.js';
 
@@ -49,6 +49,10 @@ const DURATION = 66, HURRY = 1.1; // how much faster the empty stretches pass
 const cruiseAt = (p) => CRUISES.find(([from, to]) => p >= from && p < to);
 const PHOTO_END = 0.9075; // the photograph has faded halfway
 const BUBBLE = 100;
+// The two moons of the 1980 photograph: orbit and radius in radii of Saturn, and
+// where along the orbit (radians) both can be seen beside the ring.
+const MOONS = [['테티스', 4.89, 0.0088, 0.79], ['디오네', 6.26, 0.0093, 1.26]];
+const MOON_SCALE = 6; // at their true size they would pass for two of the stars
 // Towards the sun, seen from the camera: beyond Earth at departure, then behind us.
 const SUN_AHEAD = new T.Vector3(0.74, 0.27, -0.56).normalize(),
   SUN_BEHIND = new T.Vector3(-5, 3, 3).normalize();
@@ -104,6 +108,16 @@ export async function build({ scene, camera, canvas, light, state, info, tool, s
   moon.mesh.material.color.setScalar(1.6);
   jupiter.group.rotation.set(-0.14, 0, 0.05);
   saturn.group.rotation.set(0.32, 0, -0.1);
+  const saturnRadius = saturn.mesh.geometry.parameters.radius;
+  const companions = MOONS.map(([label, orbit, size, angle], i) => {
+    const ball = new T.Mesh(new T.SphereGeometry(size * MOON_SCALE * saturnRadius, 32, 24), new T.MeshStandardMaterial({ color: 0xfffaf0, roughness: 1 })),
+      mark = caption(label);
+    mark.center.y = i ? -0.05 : 1.05; // one name above, one below, so they never meet
+    ball.position.set(Math.cos(angle), 0, -Math.sin(angle)).multiplyScalar(orbit * saturnRadius);
+    saturn.body.add(ball); // tilted like the ring, whose plane they share
+    scene.add(mark);
+    return { ball, mark };
+  });
   camera.position.z = 5;
   camera.near = 0.1;
   camera.updateProjectionMatrix();
@@ -144,11 +158,21 @@ export async function build({ scene, camera, canvas, light, state, info, tool, s
     saturn.mesh.rotation.y = clock * 0.03;
   }
 
+  function moons(p) {
+    const shown = smooth(p, 0.43, 0.45) * (1 - smooth(p, 0.575, 0.595));
+    saturn.group.updateMatrixWorld();
+    for (const { ball, mark } of companions) {
+      ball.getWorldPosition(mark.position);
+      mark.material.opacity = shown;
+      mark.visible = shown > 0 && mark.position.z < 0;
+    }
+  }
+
   // Leaving the bubble: the sun falls away until its whole realm is in view.
-  function crossing(p) {
+  function crossing(p, fit) {
     const k = clamp((p - 0.885) / 0.115),
       shown = smooth(p, 0.89, 0.93),
-      distance = 46 + 300 * k ** 1.5;
+      distance = 46 + (300 * k ** 1.5) / fit ** 0.75; // a narrow screen steps further back
     shell.mesh.visible = home.mesh.visible = shown > 0;
     shell.mesh.position.set(0, 0, 5 - distance);
     shell.mesh.rotation.y = clock * 0.02;
@@ -202,7 +226,8 @@ export async function build({ scene, camera, canvas, light, state, info, tool, s
       light.intensity = 3 + 4 * backlit; // a crescent shows only grazing light
       ambient.intensity = 0.47 - 0.4 * backlit;
       planets(x, fit);
-      crossing(p);
+      moons(p);
+      crossing(p, fit);
       if (reveal > 0.12 && leave > 0.5)
         info(
           reveal > 0.55 ? '실제 사진 · NASA/JPL-Caltech' : 'VOYAGER 1 · 1990. 2. 14.',
@@ -218,7 +243,7 @@ export async function build({ scene, camera, canvas, light, state, info, tool, s
         const [from, to, first, last, text] = cruise,
           days = Math.round(first + ((last - first) * (p - from)) / (to - from)), date = new Date(LAUNCH + days * DAY);
         info('VOYAGER 1 · 경로와 중간 날짜는 재구성', date.getUTCFullYear() + '년 ' + (date.getUTCMonth() + 1) + '월', text, '발사 ' + days.toLocaleString('ko-KR') + '일째');
-      } else info('VOYAGER 1 · 경로 재구성', title, desc, year);
+      } else info('VOYAGER 1 · ' + (stage === 2 ? '경로와 위성의 위치 · 크기는 연출' : '경로 재구성'), title, desc, year);
     },
   };
 }

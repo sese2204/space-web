@@ -11,6 +11,8 @@ const SPAN = 109; // metres across the truss
 const BODY = 0.65; // radius of the walker
 const FAR = 160; // metres from the station a walker may drift
 const IDLE = 2; // seconds with hands off before the view may follow the Sun down
+const TURN = 3.4; // seconds the view takes to turn to the sunset
+const PATIENT = 8; // seconds it waits for the last keys to be let go
 const LINGER = 150; // seconds after which the hours pass for those who only float
 
 function tools() {
@@ -68,8 +70,9 @@ export async function build({ scene, camera, light, info, tool, signal, root, ca
   };
   const drift = createDrift({ root, canvas, signal, camera, tool, state, thrust: 4.5, top: 9, ground: { up: orbit.up, pitch } });
   drift.steer = createSlide(solid, BODY);
-  let knocked = 0, clock = 0, knocks = 0, ending = 0, edge = 0, aboard = 0, dawns = 0, night = false, idle = 0, followed = false;
+  let knocked = 0, clock = 0, knocks = 0, ending = 0, edge = 0, aboard = 0, dawns = 0, night = false, idle = 0, followed = false, finale = null;
   const begin = () => {
+    finale = null;
     aboard = dawns = idle = 0;
     night = followed = false;
     orbit.reset();
@@ -101,6 +104,24 @@ export async function build({ scene, camera, light, info, tool, signal, root, ca
     if (!sinking || height > 0.7) followed = false;
     else if (!followed && height > 0 && idle > IDLE && camera.getWorldDirection(gaze).dot(sun) > 0.8 && Math.abs(orbit.horizon(drift.at).project(camera).y) > 0.5) (followed = true), drift.settle();
   }
+  const aim = new T.Matrix4(), west = new T.Quaternion(), ORIGIN = new T.Vector3();
+  /** After the last tool the view turns to where the Sun will set. Anything the walker does ends it. */
+  function turnWest(dt) {
+    const f = finale, { q } = drift;
+    f.t += dt;
+    if (!drift.hands) f.held = '';
+    f.looked += drift.looking;
+    // Turning the view under someone still flying would send them elsewhere.
+    if ((drift.hands && drift.hands !== f.held) || f.looked > 30 || f.t > PATIENT) return void (finale = null);
+    if (f.held) return;
+    f.from ??= q.clone();
+    f.turned += dt;
+    gaze.copy(orbit.horizon(drift.at)).sub(drift.at);
+    gaze.addScaledVector(orbit.up, -gaze.dot(orbit.up)).normalize().addScaledVector(orbit.up, Math.tan(pitch()));
+    q.slerpQuaternions(f.from, west.setFromRotationMatrix(aim.lookAt(ORIGIN, gaze, orbit.up)), T.MathUtils.smootherstep(f.turned / TURN, 0, 1));
+    camera.quaternion.copy(q);
+    if (f.turned >= TURN) finale = null;
+  }
   /** What the sky is doing, told once the tools are back. */
   function hours() {
     const { height, sinking } = orbit, low = Math.abs(height) < 0.5;
@@ -125,6 +146,7 @@ export async function build({ scene, camera, light, info, tool, signal, root, ca
       clock += dt;
       aboard += dt;
       drift.update(dt);
+      if (finale) turnWest(dt);
       const hit = bump(solid, drift.at, drift.v, BODY);
       if (hit > 0.4) {
         if (knocked < 1.2) knocks++;
@@ -143,7 +165,7 @@ export async function build({ scene, camera, light, info, tool, signal, root, ca
       const flowing = hunt.done || aboard > LINGER;
       orbit.update(camera, dt, flowing);
       if (flowing) follow(dt);
-      if (hunt.update(drift.at, clock, dt, drift.touched) && hunt.done) ending = 1.3;
+      if (hunt.update(drift.at, clock, dt, drift.touched) && hunt.done) (ending = 1.3), (finale = { t: 0, turned: 0, looked: 0, held: drift.hands, from: null });
       if (ending > 0 && (ending -= dt) <= 0) hunt.finish(knocks ? ' · 부딪힘 ' + knocks + '번' : ' · 한 번도 부딪히지 않음');
       const told = hunt.done ? hours() : '';
       info(

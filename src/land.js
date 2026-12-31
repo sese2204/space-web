@@ -3,6 +3,7 @@
 import * as T from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { cells, span } from './terrain.js';
+import { unpackHeights } from './elevation.js';
 import { BOULDER_CELL, FINE, LEAN, PERIOD, TILE, createShape, groundSteps, hash } from './ground-shape.js';
 import { NOISE_GLSL } from './shaders.js';
 import { globe, stars } from './voyage.js';
@@ -104,7 +105,7 @@ function rockShape(seed, detail, sharp = false) {
 }
 
 /** Lets the page draw and answer before more work. A chain of timeouts would crawl in a hidden tab. */
-async function breathe(signal) {
+export async function breathe(signal) {
   const { port1, port2 } = new MessageChannel();
   await new Promise((done) => {
     port1.onmessage = done;
@@ -156,13 +157,13 @@ function notice(canvas, text) {
 }
 
 /** Sends textures and shaders ahead one at a time, or the first picture would stop the page. */
-async function warm(renderer, scene, textures, signal) {
+async function warm(renderer, scene, textures, signal, parts = [...scene.children]) {
   for (const tex of textures) {
     renderer.initTexture(tex);
     await breathe(signal);
   }
   const until = performance.now() + PATIENCE, camera = new T.Camera();
-  for (const part of [...scene.children]) {
+  for (const part of parts) {
     renderer.compile(part, camera, scene);
     await breathe(signal);
   }
@@ -180,9 +181,9 @@ async function warm(renderer, scene, textures, signal) {
 }
 
 async function elevations(site, signal) {
-  const r = await fetch('./media/maps/' + site + '.bin', { signal });
+  const r = await fetch('./media/maps/' + site + '.dem', { signal });
   if (!r.ok) throw Error(r.statusText);
-  return new Int16Array(await r.arrayBuffer());
+  return unpackHeights(await r.arrayBuffer(), cells + 1);
 }
 /** Decoded away from the page; an <img> would be decoded while it is sent to the GPU. */
 async function orthophoto(url, signal) {
@@ -415,6 +416,12 @@ export async function createLand(site, renderer, signal) {
     limit: width / 2 - 60,
     /** Readies the shaders of whatever has been added to the scene since. */
     warm: () => warm(renderer, scene, [], signal),
+    /** The same for one thing that joins while the visitor is already under way. */
+    welcome(part) {
+      const maps = new Set();
+      part.traverse((o) => o.material && Object.values(o.material).forEach((v) => v?.isTexture && maps.add(v)));
+      return warm(renderer, scene, maps, signal, [part]);
+    },
     /** Light that comes from the whole sky still leaves a dark patch underneath. */
     shade: (x, z, radius, depth) => shared.shade.value.set(x, z, radius, depth),
     /** Keeps the fine ground, stones and shadows around `focus`. */

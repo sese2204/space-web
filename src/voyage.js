@@ -1,7 +1,10 @@
 import { instruments } from './instruments.js';
+import { createOverlay } from './overlay.js';
 import * as T from 'three';
 import { BODIES } from './bodies.js';
 import { PTEX, TEX } from './config.js';
+
+const PICTURE = 2560; // longest side of a saved picture, in pixels
 
 export const clamp = (n, a = 0, b = 1) => Math.min(b, Math.max(a, n));
 export const smooth = (x, a, b) => T.MathUtils.smoothstep(x, a, b);
@@ -194,11 +197,27 @@ export async function mount(root, signal, item, open, start) {
   trip = await build({ scene, camera, light, state, tool, info, seek, signal, item, canvas, open, root, renderer, start });
   if (signal.aborted) return;
   const updateSound = instruments(root, signal, state, item, () => trip.mark ?? Math.round(state.p * 1000), (callback) => {
+    // A saved picture is drawn once at full size; the screen keeps its own.
+    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+    renderer.setPixelRatio(Math.max(renderer.getPixelRatio(), PICTURE / Math.max(w, h)));
+    renderer.setSize(w, h, false);
+    trip.update(state.p, state.p * trip.duration, 0);
     renderer.render(scene, camera);
-    canvas.toBlob(callback);
+    canvas.toBlob(callback, 'image/png');
+    resize();
+    lastView = '';
   });
   document.addEventListener('visibilitychange', () => updateSound(document.hidden), { signal });
-  if (trip.record) tool('실제 사진', () => open([trip.record()]));
+  const overlay = trip.photo && createOverlay({ root, canvas, state, photo: trip.photo, open, signal });
+  if (overlay) tool('실제 사진과 겹쳐 보기', () => {
+    glide = null;
+    slip = [0, 0];
+    keys.clear();
+    overlay.show();
+  });
+  else if (trip.record) tool('실제 사진', () => open([trip.record()]));
+  // One step back: the photograph first, then whatever the trip has open.
+  const back = () => overlay?.close() || trip.back?.();
   // Dragging the track only holds a playing trip; letting go carries on.
   let resume = false;
   track.onpointerdown = () => (resume = state.playing);
@@ -245,12 +264,12 @@ export async function mount(root, signal, item, open, start) {
   root.closest('dialog').addEventListener('cancel', (e) => {
     if (e.target !== e.currentTarget || e.defaultPrevented) return;
     // Some browsers send the cancel of the same key press even so.
-    if (performance.now() - escaped < 250 || trip.back?.()) e.preventDefault();
+    if (performance.now() - escaped < 250 || back()) e.preventDefault();
   }, { signal });
   // A browser may refuse to hold off a second cancel, so the key is caught too.
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.isComposing || document.querySelector('.viewer[open], .instruments[open]')) return;
-    if (!trip.back?.()) return;
+    if (!back()) return;
     e.preventDefault();
     escaped = performance.now();
   }, { signal });
@@ -265,7 +284,7 @@ export async function mount(root, signal, item, open, start) {
   // freely, or have no track, keep their own keys.
   const keys = new Set();
   window.addEventListener('keydown', (e) => {
-    if (trip.hideTrack || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('.viewer[open]')) return;
+    if (trip.hideTrack || overlay?.active || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('.viewer[open]')) return;
     if (e.code === 'Space' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SUMMARY') {
       e.preventDefault();
       if (!e.repeat) play.click();
@@ -339,6 +358,7 @@ export async function mount(root, signal, item, open, start) {
     const paused = document.hidden || renderer.getContext().isContextLost() || !!document.querySelector('.viewer[open]');
     updateSound(paused);
     if (paused) return;
+    overlay?.tick(dt);
     if (!drag && Math.abs(slip[0]) + Math.abs(slip[1]) > 0.004) {
       state.yaw += slip[0] * dt;
       state.pitch = clamp(state.pitch + slip[1] * dt, ...(trip.tilt || [-1.48, 1.48]));
@@ -359,7 +379,7 @@ export async function mount(root, signal, item, open, start) {
     const view = [state.p, state.yaw, state.pitch, canvas.width, canvas.height].join('/');
     // A `living` scene keeps moving while the trip itself waits, at half rate.
     owed = Math.min(0.15, owed + dt);
-    if (!state.playing && !trip.animating && lastView === view && now - lastDraw < (trip.living ? 30 : 100)) return;
+    if (!state.playing && !trip.animating && !overlay?.moving && lastView === view && now - lastDraw < (trip.living ? 30 : 100)) return;
     lastView = view;
     lastDraw = now;
     if (state.playing) {

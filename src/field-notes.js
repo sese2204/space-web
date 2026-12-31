@@ -39,16 +39,17 @@ export const fieldNotes = {
     'NASA/JPL-Caltech/MSSS',
   ),
   enceladus: photo(
-    'PIA11136',
+    'PIA11688',
     'CASSINI',
-    '얼음 분출',
-    '검은 우주를 배경으로 엔셀라두스의 밝은 분출 기둥이 드러납니다.',
+    '줄지어 솟는 얼음 분출',
+    '남극 근처의 갈라진 틈 ‘호랑이 줄무늬’를 따라 얼음 알갱이와 수증기가 솟습니다. 가까이서 찍은 사진 두 장을 이어 붙였습니다.',
+    'NASA/JPL/Space Science Institute',
   ),
   io: photo(
-    'PIA02592',
-    'GALILEO',
+    'PIA01081',
+    'GALILEO · 1997',
     '이오의 분연주',
-    '북부의 화산 분출과 주변에 퇴적된 물질입니다.',
+    '왼쪽 가장자리의 푸른 빛이 필란 파테라에서 140km 높이로 솟은 분연주입니다. 근적외선을 섞은 합성 사진이라 눈으로 보는 색과 다릅니다.',
     'NASA/JPL/University of Arizona',
   ),
   departure: photo(
@@ -72,4 +73,24 @@ export const fieldNotes = {
     '빛줄기 속 작은 점이 지구입니다. 보이저 1호의 촬영 30주년을 맞아 2020년에 다시 처리한 사진입니다.',
     'NASA/JPL-Caltech',
   ),
+};
+
+// Where a photograph's caption asks people to look. Every point was found by
+// enlarging the original: `at` is its place across and down the picture (0–1),
+// `span` the share of the picture's width that then fills the screen's short
+// side. `mark` names something too small to recognise without pointing at it.
+export const focuses = {
+  'as11-40-5903': { at: [.516, .098], span: .2, label: '헬멧 속 풍경' },
+  GSFC_20171208_Archive_e001828: { at: [.394, .366], span: .34, label: '봉우리의 바위' },
+  PIA14642: { at: [.497, .56], span: .28, label: '분출 기둥' },
+  PIA11688: { at: [.34, .6], span: .26, label: '분출 기둥' },
+  PIA01081: { at: [.085, .577], span: .24, label: '분연주' },
+  // Checked against NASA's annotated version of the same mosaic.
+  PIA17172: { at: [.614, .7226], span: .1, label: '지구 찾기', mark: '지구와 달' },
+  PIA23645: { at: [.5946, .5196], span: .14, label: '지구 찾기', mark: '지구' },
+  GSFC_20171208_Archive_e001507: { at: [.125, .395], span: .3, label: '플레어' },
+  PIA00022: { at: [.579, .775], span: .32, label: '흰 소용돌이' },
+  PIA02982: { at: [.532, .543], span: .2, label: '칼데라' },
+  southern_ring_nebula: { at: [.748, .485], span: .12, label: '가운데 두 별' },
+  iss042e099123: { at: [.787, .36], span: .32, label: '로봇 팔' },
 };

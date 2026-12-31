@@ -20,7 +20,7 @@ export const help = {
 };
 export const intro = {
   lander: (n) => '표적 ' + n + '곳에 정확하고 부드럽게 내려 보세요. 다른 곳에 내려도 됩니다.',
-  rover: (n) => '암석 ' + n + '개를 레이저로 분석해 보세요.',
+  rover: (n) => '암석 ' + n + '개를 레이저로 분석해 보세요.\n불빛 기둥 사이와 파란 점프 언덕은 들러도, 지나쳐도 됩니다.',
   heli: () => '기체와 바위, 구덩이를 바로 위에서 찍어 보세요. 알맞은 높이는 저마다 다릅니다.',
   walk: () => '빛나는 돌을 주워 보세요. 가는 길에도 있습니다.\n돌은 연출',
 };
@@ -163,6 +163,9 @@ export function landingScore(off, speed, limit, aided = false) {
   const whole = Math.round(near + soft);
   return { points: Math.round(aided ? (near + soft) / 2 : near + soft), near: Math.round(near), soft: whole - Math.round(near) };
 }
+const EXTRA = 10;
+/** What a place adds for haste or thrift. `spent`: how much of the allowance is gone, from 0 to 1. */
+export const bonus = (spent) => Math.round(EXTRA * clamp(1 - spent));
 /** 0 to 100: half for the framing, a quarter each for a height near `high` and a steady hand. */
 export function photoScore(off, gap, speed, high = 11) {
   const wrong = Math.max(0, Math.abs(gap - high) - high * 0.27);

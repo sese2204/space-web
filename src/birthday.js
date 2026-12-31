@@ -1,20 +1,19 @@
 import * as T from 'three';
-import { smooth, clamp, random } from './voyage.js';
+import { smooth, clamp } from './voyage.js';
 import { STARS_URL } from './config.js';
 import { createStreaks } from './streaks.js';
-import { birthMoment, birthStar, lifetime, lightMinutes, moonOn, wanderersOver, YEAR } from './starlight.js';
+import { YEAR, birthCards, birthMoment, dateText as korean, dayFacts, lightReach, whereabouts } from './starlight.js';
 import { neighbors } from './data/neighbors.js';
 import { caption, createFlow, createHeavens, createSun, direction, flare, flyBy, starColor, turnTo, world } from './lightride.js';
 import { dateForm } from './birth-date.js';
-import { CARD, drawCard } from './birth-card.js';
+import { drawCard } from './birth-card.js';
+import { createDeck } from './birth-deck.js';
+import { createPortraits } from './birth-portraits.js';
 
 const TAU = Math.PI * 2;
+const EARTH_MAP = './media/maps/earth.webp';
 const MOON_GREY = 0.63;
 const LIGHT_YEAR = 5; // scene units between the named stars
-const korean = (ms) => {
-  const d = new Date(ms + 9 * 3600000);
-  return d.getUTCFullYear() + '년 ' + (d.getUTCMonth() + 1) + '월 ' + d.getUTCDate() + '일';
-};
 const mix = T.MathUtils.lerp;
 // How the 62 seconds are shared out: [seconds, scene progress]. The flight
 // between the stars is brisk; looking back and finding Earth takes its time.
@@ -29,6 +28,8 @@ function pace(p) {
 }
 const span = (p, a, b) => clamp((p - a) / (b - a));
 const PATIENCE = 3; // seconds before a playing trip looks ahead again
+const REST = 1.5; // seconds alone with Earth before the cards are dealt
+const BREATH = 260; // ms between two pictures drawn ahead of time
 
 export async function build({ scene, camera, light, state, info, tool, seek, root, signal, renderer, canvas }) {
   const response = await fetch(STARS_URL, { signal });
@@ -49,6 +50,15 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     beacon = flare('#ffffff', 0.34),
     homeSun = flare('#ffe2b0', 0.11);
   moon.group.rotation.y = -Math.PI / 2; // the near side
+  // The usual map paints the winter sea ice as one flat white patch, which the
+  // last scene would put at the very top. This one shows the open Arctic.
+  new T.TextureLoader().load(EARTH_MAP, (map) => {
+    if (signal.aborted) return map.dispose();
+    map.colorSpace = T.SRGBColorSpace;
+    map.anisotropy = 8;
+    earth.mesh.material.map.dispose();
+    earth.mesh.material.map = map;
+  });
   jupiter.group.rotation.set(0.12, 2.4, 0.05);
   saturn.group.rotation.set(0.3, 0, -0.12);
 
@@ -79,6 +89,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
   heavens.face(direction(18.2, -8)); // the bright summer Milky Way before a date is known
   const voyage = root.querySelector('.voyage');
   let birth = null,
+    day, // everything computed for that date
     star,
     phase,
     life,
@@ -86,104 +97,71 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     nightSky,
     minutes,
     clock = 0,
+    rested = 0, // seconds since the trip came to its end
     arrived = 0, // seconds since Earth filled the telescope
+    offered = false, // the cards come by themselves once per arrival
+    resume = false, // whether the trip was playing when the cards covered it
     held = null, // the trip left behind while another date is typed
     turns = new T.Quaternion();
 
-  const card = document.createElement('div');
-  card.className = 'birth-card';
-  card.hidden = true;
-  card.innerHTML = `<img alt=""><div><button class="share">공유</button><button class="save">이미지 저장</button>
-    <button class="hide">닫기</button></div>`;
-  // Everyone's own picture: that night's moon in front of their star, with the
-  // real sky in that direction behind them.
-  const lens = new T.PerspectiveCamera(40, CARD[0] / CARD[1], 0.1, 2000);
-  function portrait() {
-    const ratio = renderer.getPixelRatio(),
-      size = renderer.getSize(new T.Vector2());
-    for (const o of [earth.group, jupiter.group, saturn.group, passing, flow, streaks.object, daylight.mesh, homeSun.mesh, beacon.mesh]) o.visible = false;
-    goal.group.visible = moon.group.visible = true;
-    // The day itself decides the layout, so the same birthday always matches.
-    const rng = random((Math.abs(Math.floor(birth / 86400000)) % 99991) + 17);
-    rng();
-    const side = rng() < 0.5 ? -1 : 1;
-    goal.group.position.set(side * mix(0.5, 1.05, rng()), mix(0.75, 1.35, rng()), -6.2);
-    goal.group.scale.setScalar(mix(0.7, 1.3, rng()));
-    goal.time.value = rng() * 900; // its own spots and streamers
-    moon.group.position.set(-side * mix(0.28, 0.5, rng()), mix(0.12, 0.3, rng()), -4.1);
-    moon.group.scale.setScalar(0.62);
-    const bearing = Math.atan2(moon.group.position.x, -moon.group.position.z) + T.MathUtils.degToRad(phase.angle);
-    sun.set(Math.sin(bearing), 0.1, -Math.cos(bearing)).normalize();
-    light.position.copy(sun).multiplyScalar(100);
-    lightMoon(1, 0.12);
-    unit.value = CARD[1] / 900;
-    renderer.setPixelRatio(1);
-    renderer.setSize(...CARD, false);
-    renderer.render(scene, lens);
-    const view = document.createElement('canvas');
-    [view.width, view.height] = CARD;
-    view.getContext('2d').drawImage(renderer.domElement, 0, 0); // only readable right after drawing
-    moon.group.scale.setScalar(1);
-    goal.group.scale.setScalar(1);
-    renderer.setPixelRatio(ratio);
-    renderer.setSize(size.x, size.y, false);
-    trip.update(state.p, 0, 0);
-    renderer.render(scene, camera);
-    return view;
-  }
-
   // A thin moon only catches grazing light, so it is exposed longer. Earthshine
   // brings out more of the dark side the thinner the crescent is.
-  function lightMoon(strength, base) {
-    const gain = 1 + 3.2 * (1 - phase.lit) * strength;
+  function lightMoon(phase, strength, base, extra = 1) {
+    const gain = (1 + 3.2 * (1 - phase.lit) * strength) * extra;
     moon.mesh.material.color.setScalar(MOON_GREY * gain);
     ambient.intensity = (base + 0.7 * (1 - phase.lit) ** 3 * strength) / gain;
   }
 
-  let file,
-    url,
-    request = 0; // closing or changing the date drops a card still being drawn
-  const hideCard = () => {
-    request++;
-    card.hidden = true;
-  };
-  async function showCard() {
-    const mine = ++request,
-      view = portrait();
-    state.playing = false;
-    const blob = await drawCard({ view, star, moon: phase, life, date: korean(birth) });
-    if (signal.aborted || !blob || mine !== request) return;
-    if (url) URL.revokeObjectURL(url);
-    url = URL.createObjectURL(blob);
-    file = new File([blob], 'Exoscape-birthday.png', { type: 'image/png' });
-    const img = card.querySelector('img');
-    img.src = url;
-    img.alt = korean(birth) + '의 우주. ' + star.name + ', 약 ' + star.distance.toFixed(1) + '광년.';
-    card.querySelector('.share').hidden = !navigator.canShare?.({ files: [file] });
-    card.hidden = false;
+  const portraits = createPortraits({
+    renderer, scene, camera, light, ambient, sun, unit, heavens, goal, catalogue, moon, jupiter, saturn, lightMoon,
+    restore: () => trip.update(state.p, 0, 0),
+  });
+  const deck = createDeck({
+    host: voyage,
+    url: new URL('#trip/system/birthday', location.href).href,
+    draw: async (card) => drawCard(portraits.shoot(card, day), card),
+    onOpen() {
+      offered = true;
+      resume = state.playing;
+      state.playing = false;
+      trip.hideTrack = true; // the keys and the wheel belong to the cards now
+      drawAhead();
+    },
+    onClose() {
+      state.playing = resume && state.p < 1;
+      trip.hideTrack = false;
+      canvas.focus({ preventScroll: true });
+    },
+  });
+  signal.addEventListener('abort', deck.release, { once: true });
+  const cover = new ResizeObserver(() => deck.isOpen && deck.place());
+  cover.observe(voyage);
+  signal.addEventListener('abort', () => cover.disconnect(), { once: true });
+
+  // The pictures are drawn one at a time while Earth hangs still, never in flight.
+  let drawing = false;
+  async function drawAhead() {
+    if (drawing) return;
+    drawing = true;
+    try {
+      do await new Promise((done) => setTimeout(done, BREATH));
+      while (!signal.aborted && birth !== null && (deck.isOpen || state.p === 1) && (await deck.prepare()));
+    } catch (error) {
+      console.error(error); // picking that card tries again and tells the visitor
+    }
+    drawing = false;
   }
-  signal.addEventListener('abort', () => url && URL.revokeObjectURL(url), { once: true });
-  card.querySelector('.hide').onclick = hideCard;
-  card.querySelector('.save').onclick = () => {
-    const a = document.createElement('a');
-    a.download = file.name;
-    a.href = url;
-    a.click();
-  };
-  card.querySelector('.share').onclick = () => navigator.share({ files: [file] }).catch(() => {});
 
   const picker = dateForm({
     years: [1905, new Date(now + 9 * 3600000).getUTCFullYear()],
     check: (value) => birthMoment(value, now),
+    promise: '여행이 끝나면 그날의 우주가 담긴 카드를 뽑습니다.',
     submit(ms) {
-      birth = Math.min(ms, now);
+      day = dayFacts(ms, now);
+      ({ birth, star, phase, life, age, nightSky, minutes } = day);
       held = null;
-      star = birthStar(birth, now);
-      phase = moonOn(ms);
-      life = lifetime(birth, now);
-      age = (now - birth) / YEAR;
-      nightSky = wanderersOver(ms);
-      minutes = { jupiter: lightMinutes('Jupiter', ms), saturn: lightMinutes('Saturn', ms) };
+      offered = false;
+      deck.deal(birthCards(day), ms);
       const heading = direction(star.ra, star.dec);
       heavens.face(heading);
       const chosen = guides.find((g) => g.name === star.name);
@@ -197,38 +175,28 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
       state.playing = !still;
     },
   });
-  voyage.append(picker.form, card);
+  voyage.append(picker.form);
   picker.focus();
 
   const change = tool('생일 바꾸기', () => {
     held = { birth, p: state.p };
     seek(0);
     birth = null;
-    hideCard();
     picker.form.hidden = false;
     picker.focus();
   });
-  const reveal = tool('카드 만들기', showCard);
+  const reveal = tool('카드로 건너뛰기', deck.open);
 
-  /** Escape closes the card, or returns from the date form to the trip behind it. */
+  /** Escape puts a card down, clears the table, or returns from the date form to the trip behind it. */
   function back() {
-    if (!card.hidden) {
-      hideCard();
-      return true;
-    }
+    if (deck.back()) return true;
     if (!held) return false;
     birth = held.birth;
     seek(held.p);
+    offered = held.p >= 1; // that arrival has had its cards
     held = null;
     picker.form.hidden = true;
     return true;
-  }
-
-  /** Where the light of that day is now, relative to the chosen star. */
-  function whereabouts() {
-    const gap = Math.round(Math.abs(star.ageThen));
-    if (gap < 1) return '그날의 빛이 바로 지금 이 별에 닿고 있습니다.';
-    return star.ageThen > 0 ? '그날의 빛은 약 ' + gap + '년 전에 이 별을 지났습니다.' : '그날의 빛은 약 ' + gap + '년 뒤 이 별에 닿습니다.';
   }
 
   // The sun's glare disappears behind whichever globe covers it.
@@ -292,8 +260,8 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
       );
     }
     if (p < 0.9) return info('HYG 항성 목록 · ' + star.constellation, star.name,
-      '지구에서 약 ' + star.distance.toFixed(1) + '광년. ' + whereabouts(), '약 ' + star.distance.toFixed(1) + '광년');
-    if (p < 0.948) return info('태양의 밝기는 강조', '뒤를 돌아봅니다', '저 작은 점이 태양입니다. 당신이 살아온 모든 날이 저 곁에 있습니다.', '약 ' + star.distance.toFixed(1) + '광년');
+      '지구에서 약 ' + star.distance.toFixed(1) + '광년. ' + whereabouts(star), '약 ' + star.distance.toFixed(1) + '광년');
+    if (p < 0.948) return info('태양의 밝기는 강조', '뒤를 돌아봅니다', (Math.abs(star.ageThen) < 0.05 ? '' : '별을 떠나 그날의 빛이 있는 자리로 옮겼습니다. ') + '저 작은 점이 태양입니다. 당신이 살아온 모든 날이 저 곁에 있습니다.', lightReach(day));
     return info(
       '아주 큰 망원경을 가정한 연출', korean(birth) + '의 지구',
       '우리가 타고 온 빛은 그날 지구를 떠났습니다. 그 빛의 자리에서 돌아보면, 지구는 아직 당신이 태어난 날입니다.',
@@ -306,9 +274,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
     dispose: () => heavens.dispose(),
     animating: true,
     hideTrack: true,
-    blocked: () => birth === null,
-    reset: hideCard,
-    play: hideCard,
+    blocked: () => birth === null || deck.isOpen,
     back,
     update(progress, time, dt) {
       const ready = birth !== null;
@@ -317,9 +283,11 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
         state.playing = false;
       }
       const p = pace(progress);
-      trip.hideTrack = !ready;
+      trip.hideTrack = !ready || deck.isOpen;
       change.hidden = reveal.hidden = !ready;
       reveal.classList.toggle('primary', p > 0.985);
+      const wording = progress < 1 ? '카드로 건너뛰기' : '카드 뽑기';
+      if (reveal.textContent !== wording) reveal.textContent = wording;
       clock += dt;
       faceAhead(dt);
       unit.value = renderer.domElement.height / 900;
@@ -370,7 +338,7 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
       sun.set(Math.sin(azimuth) * Math.cos(height), Math.sin(height), -Math.cos(azimuth) * Math.cos(height));
       if (looking) sun.set(-0.62, 0.3, -0.72).normalize();
       light.position.copy(sun).multiplyScalar(100);
-      if (ready) lightMoon(smooth(p, 0.09, 0.13) * (1 - smooth(p, 0.26, 0.3)), 0.09);
+      if (ready) lightMoon(phase, smooth(p, 0.09, 0.13) * (1 - smooth(p, 0.26, 0.3)), 0.09);
 
       earth.group.visible = p < 0.2 || zoom > 0;
       if (looking) {
@@ -423,6 +391,17 @@ export async function build({ scene, camera, light, state, info, tool, seek, roo
       homeSun.uniforms.power.value = behind * (1 - smooth(zoom, 0.1, 0.7));
       homeMark.material.opacity = smooth(behind, 0.6, 1) * (1 - smooth(zoom, 0, 0.3));
       story(p, travelled);
+      if (progress < 1) {
+        offered = false;
+        rested = 0;
+      } else if (ready && dt && !offered && !deck.isOpen) {
+        if (!rested) drawAhead();
+        rested += dt;
+        if (rested > REST) {
+          offered = true;
+          deck.open();
+        }
+      }
     },
   };
   return trip;

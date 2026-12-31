@@ -7,7 +7,8 @@ import { createHeavens, direction } from './lightride.js';
 // Intersect both near and far crossings of a thin, tilted luminous disk.
 const fragmentShader = `
 uniform vec2 screen;
-uniform float time, radius, tilt, spin, fall, turn, alpha;
+uniform float time, radius, tilt, spin, fall, turn, shut, alpha;
+#define RIM 2.598076 // rays passing at this distance circle for ever
 float hash(vec2 p) {
   vec3 q=fract(p.xyx*.1031);
   q+=dot(q,q.yzx+33.33);
@@ -52,21 +53,34 @@ vec3 background(vec3 d) {
   return vec3(.15,.25,.46)*pow(fog,3.)+vec3(.73,.9,1.)*step(.992,star)*point;
 #endif
 }
-void main(){
-  vec2 xy=(gl_FragCoord.xy-.5*screen)/min(screen.x,screen.y)*1.14;
+struct Ray { vec3 way, side; float v, b; };
+Ray aim(vec2 pixel){
+  vec2 xy=(pixel-.5*screen)/min(screen.x,screen.y)*1.14;
   xy*=1.+fall*.3;
-  vec3 axis=vec3(0,sin(tilt),cos(tilt));
-  vec3 direction=normalize(vec3(xy,1.));
-  direction.xz=mat2(cos(turn),-sin(turn),sin(turn),cos(turn))*direction.xz;
-  float l=max(length(direction.xy),.00001);
-  vec3 side=vec3(direction.x,direction.y*cos(tilt),-direction.y*sin(tilt))/l;
+  Ray ray;
+  ray.way=normalize(vec3(xy,1.));
+  ray.way.xz=mat2(cos(turn),-sin(turn),sin(turn),cos(turn))*ray.way.xz;
+  float l=max(length(ray.way.xy),.00001);
+  ray.side=vec3(ray.way.x,ray.way.y*cos(tilt),-ray.way.y*sin(tilt))/l;
   // Transform the camera ray from a radially moving frame. In the final
   // approach its speed reaches the free-fall value sqrt(Rs/r) in units of c.
   float u=1./radius, beta=fall*sqrt(u);
-  float v=u*sqrt((1.-u)/(1.-beta*beta))*(direction.z-beta)/l;
-  float b=inversesqrt(v*v+u*u*(1.-u));
+  ray.v=u*sqrt((1.-u)/(1.-beta*beta))*(ray.way.z-beta)/l;
+  ray.b=inversesqrt(ray.v*ray.v+u*u*(1.-u));
+  return ray;
+}
+// Light that circled the hole before leaving, as a line at least a pixel wide.
+vec3 halo(Ray ray, float px){
+  float d=(ray.b-RIM)/max(.0035,px*.75);
+  float lean=clamp(1.-.55*ray.side.x,.5,1.5);
+  return vec3(1.3,.62,.25)*lean*lean*exp(-d*d);
+}
+vec3 trace(Ray ray, float px, bool rim){
+  vec3 axis=vec3(0,sin(tilt),cos(tilt)), side=ray.side;
+  float u=1./radius, v=ray.v;
   vec3 color=vec3(0.), prev=axis;
   float trans=1.;
+  int passes=0;
   const float stepSize=.085;
   for(int i=1;i<=100;i++){
     float a=float(i)*stepSize;
@@ -75,7 +89,9 @@ void main(){
     u+=stepSize*v;
     v+=.5*stepSize*(1.5*u-1.)*u;
     vec3 dir=cos(a)*axis+sin(a)*side;
-    if(dir.y*prev.y<0.){
+    // From the third crossing on, the images of the disk are thinner than a
+    // pixel and would break into dots. The halo stands for all of them.
+    if(dir.y*prev.y<0. && ++passes<3){
       float w=prev.y/(prev.y-dir.y);
       float inv=mix(old,u,w);
       if(inv>1./12. && inv<1./3.){
@@ -92,9 +108,25 @@ void main(){
     if(u>1.)break;
     prev=dir;
   }
-  float d=abs(b-2.598);
-  if((u<.66667 && v>0.) || (u>=.66667 && v<0.)) color+=trans*vec3(1.,.68,.39)*(.55*exp(-d*130.)+.09*exp(-d*7.));
-  gl_FragColor=vec4(pow(1.-exp(-color),vec3(.69)),alpha);
+  if(rim) color+=trans*halo(ray,px);
+  return pow(1.-exp(-color),vec3(.69));
+}
+void main(){
+  Ray ray=aim(gl_FragCoord.xy);
+  // How far apart neighbouring pixels pass the hole, and in which direction.
+  vec2 slope=vec2(dFdx(ray.b),dFdy(ray.b));
+  float px=length(slope), away=acos(clamp(ray.way.z,-1.,1.));
+  float light=smoothstep(shut-.3,shut,away);
+  if(light<=0.){gl_FragColor=vec4(0.,0.,0.,alpha);return;}
+  // Rays that end up circling: inwards from outside the photon sphere, or outwards from within.
+  bool rim=(1./radius<.66667)==(ray.v>0.);
+  vec3 color;
+  // The images squeezed against the shadow need more than one ray a pixel.
+  if(rim && ray.b>RIM-2.*px && ray.b<RIM+min(.5,20.*px)){
+    vec2 across=.25*slope/max(px,1e-6);
+    color=.5*(trace(aim(gl_FragCoord.xy-across),px,rim)+trace(aim(gl_FragCoord.xy+across),px,rim));
+  } else color=trace(ray,px,rim);
+  gl_FragColor=vec4(color*light,alpha);
 }`;
 
 /** Full-screen ray-traced black hole, shared with the zoom journey. */
@@ -103,6 +135,7 @@ export function holeLayer(sky) {
     ...(sky && { sky: { value: sky } }),
     fall: { value: 0 },
     turn: { value: 0 },
+    shut: { value: 0 }, // angle around the hole that has gone dark
     screen: { value: new T.Vector2() },
     time: { value: 0 },
     radius: { value: 10 },
@@ -143,7 +176,11 @@ async function bakeSky(renderer, signal) {
   return target;
 }
 
-export async function build({ scene, camera, canvas, state, info, tool, seek, renderer, signal }) {
+// Where the last darkness starts to spread, and where nothing else is left.
+const DUSK = 0.92,
+  NIGHT = 0.985;
+
+export async function build({ scene, camera, canvas, root, state, info, tool, seek, renderer, signal }) {
   let outside = false,
     turn = 0,
     clock = 0;
@@ -153,7 +190,6 @@ export async function build({ scene, camera, canvas, state, info, tool, seek, re
   scene.add(quad);
   function faceHole() {
     outside = false;
-    reverse.textContent = '뒤돌아보기';
   }
   tool('원반 위에서', () => {
     faceHole();
@@ -166,14 +202,22 @@ export async function build({ scene, camera, canvas, state, info, tool, seek, re
     seek(0.34);
     state.playing = true;
   });
-  const reverse = tool('뒤돌아보기', (button) => {
+  const reverse = tool('뒤돌아보기', () => {
+    // In the dark both ways look the same, so the button leads back out of it.
+    if (state.p > NIGHT) return seek(DUSK);
     outside = !outside;
-    button.textContent = outside ? '블랙홀 보기' : '뒤돌아보기';
   });
+  // What is inside stays unknown and undrawn. One line closes the journey.
+  const last = document.createElement('p');
+  last.textContent = '여기서부터는 빛도 돌아오지 못합니다';
+  last.style.cssText = 'position:absolute;z-index:1;inset:46% 6% auto;margin:0;text-align:center;pointer-events:none;color:#e9f1ff;font:300 clamp(19px,2.7vw,36px)/1.5 var(--sans);letter-spacing:-.03em;word-break:keep-all';
+  last.setAttribute('role', 'status');
+  root.querySelector('.voyage').append(last);
   function story(p, radius) {
     const slow = '같은 반지름에 정지한 시계의 1초 동안 먼 곳에서는 ' + (1 / Math.sqrt(1 - 1 / radius)).toFixed(2) + '초가 흐릅니다.';
+    if (p > 0.96) return ['', ''];
     if (outside) return ['바깥 우주', p > 0.65 ? slow : '블랙홀을 등지고 본 하늘입니다. 지구에서 보이는 별과 은하수를 그대로 옮겨 놓았습니다.'];
-    if (p > 0.94) return ['사건의 지평선 앞', slow];
+    if (p > 0.84) return ['사건의 지평선 앞', slow];
     if (p > 0.65) return ['낙하 시점', slow];
     if (p > 0.4) return ['낙하 시점', '빠르게 떨어질수록 별빛이 앞쪽으로 모여 보입니다.'];
     return ['휘어진 빛', '위아래로 드래그해 원반 뒤편에서 휘어 온 빛을 찾아보세요.'];
@@ -196,11 +240,20 @@ export async function build({ scene, camera, canvas, state, info, tool, seek, re
       uniforms.fall.value = smooth(p, 0.1, 0.9);
       const radius = 1.006 + 9 * (1 - p) ** 1.4;
       uniforms.radius.value = radius;
+      const dusk = clamp((p - DUSK) / (NIGHT - DUSK));
+      // Starts within the shadow, or at the edge of the view when looking back,
+      // and ends straight behind the traveller.
+      const back = turn / Math.PI, from = 0.55 + 1.35 * back;
+      uniforms.shut.value = dusk && from + (3.45 - from) * dusk ** (3 - 2 * back);
+      last.style.opacity = smooth(p, 0.97, 0.995);
+      last.hidden = p < 0.97;
+      const label = p > NIGHT ? '어둠 직전으로' : outside ? '블랙홀 보기' : '뒤돌아보기';
+      if (reverse.textContent !== label) reverse.textContent = label;
       uniforms.time.value = clock;
       uniforms.screen.value.set(canvas.width, canvas.height);
       uniforms.tilt.value = clamp(0.137 + state.pitch + 0.054 * Math.sin(time * 0.35), 0.018, 1.54);
       uniforms.spin.value = state.yaw;
-      info('비회전 블랙홀 · 광선 추적', ...story(p, radius), (camera.aspect < 1 ? '지평선의 ' : '지평선 반지름의 ') + radius.toFixed(radius < 1.1 ? 3 : radius < 2 ? 2 : 1) + '배');
+      info('비회전 블랙홀 · ' + (dusk ? '마지막 어둠은 연출' : '광선 추적'), ...story(p, radius), (camera.aspect < 1 ? '지평선의 ' : '지평선 반지름의 ') + radius.toFixed(radius < 1.1 ? 3 : radius < 2 ? 2 : 1) + '배');
     },
   };
 }
